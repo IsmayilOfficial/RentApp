@@ -1,0 +1,23 @@
+{
+  "name": "rentit",
+  "version": "0.0.1",
+  "description": "Rentit — Plant inventory catalog and purchase order management (migrated from Spring Boot)",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "tsc",
+    "lint": "tsc --noEmit",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "ejs": "^3.1.10",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@types/ejs": "^3.1.5",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
