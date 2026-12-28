@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  CalendarRange,
   ClipboardList,
   LayoutDashboard,
   Menu,
@@ -16,18 +17,20 @@ import type {
   PlantInventoryEntryDTO,
   PlantInventoryItemDTO,
   PurchaseOrderDTO,
+  ScheduleUnitRowDTO,
   YearlyMaintenanceCostDTO,
 } from '../types';
 import { CustomerRentView } from './components/CustomerRentView';
 import { CustomerOrdersView } from './components/CustomerOrdersView';
 import { StaffOverviewView } from './components/StaffOverviewView';
 import { StaffOrdersView } from './components/StaffOrdersView';
+import { StaffScheduleView } from './components/StaffScheduleView';
 import { StaffCatalogView } from './components/StaffCatalogView';
 import { StaffMaintenanceView } from './components/StaffMaintenanceView';
 
 type RoleMode = 'customer' | 'staff';
 type CustomerTab = 'rent' | 'my-orders';
-type StaffTab = 'overview' | 'orders' | 'catalog' | 'maintenance';
+type StaffTab = 'overview' | 'orders' | 'schedule' | 'catalog' | 'maintenance';
 
 export default function App() {
   const [role, setRole] = useState<RoleMode>('customer');
@@ -40,26 +43,36 @@ export default function App() {
   const [items, setItems] = useState<PlantInventoryItemDTO[]>([]);
   const [plans, setPlans] = useState<MaintenancePlanDTO[]>([]);
   const [costs, setCosts] = useState<YearlyMaintenanceCostDTO[]>([]);
+  const [scheduleRows, setScheduleRows] = useState<ScheduleUnitRowDTO[]>([]);
   const [overview, setOverview] = useState<OverviewDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
 
   const refreshAll = useCallback(async () => {
     try {
-      const [ordersData, entriesData, itemsData, plansData, costsData, overviewData] =
-        await Promise.all([
-          api.listOrders(),
-          api.listCatalogEntries(),
-          api.listInventoryItems(),
-          api.listMaintenancePlans(),
-          api.getYearlyMaintenanceCosts(),
-          api.getOverview(),
-        ]);
+      const [
+        ordersData,
+        entriesData,
+        itemsData,
+        plansData,
+        costsData,
+        scheduleData,
+        overviewData,
+      ] = await Promise.all([
+        api.listOrders(),
+        api.listCatalogEntries(),
+        api.listInventoryItems(),
+        api.listMaintenancePlans(),
+        api.getYearlyMaintenanceCosts(),
+        api.getSchedule(),
+        api.getOverview(),
+      ]);
       setOrders(ordersData);
       setEntries(entriesData);
       setItems(itemsData);
       setPlans(plansData);
       setCosts(costsData);
+      setScheduleRows(scheduleData);
       setOverview(overviewData);
     } catch (err) {
       console.error('Failed to refresh dashboard data:', err);
@@ -79,7 +92,9 @@ export default function App() {
   }
 
   function handleOrderCreated(po: PurchaseOrderDTO) {
-    setBanner(`Purchase order PO-${String(po._id).padStart(4, '0')} submitted for ${po.plant.name}.`);
+    setBanner(
+      `Purchase order PO-${String(po._id).padStart(4, '0')} submitted for ${po.plant.name} (${po.customer.companyName}).`
+    );
     setCustomerTab('my-orders');
     void refreshAll();
   }
@@ -97,9 +112,11 @@ export default function App() {
         ? 'Staff / Overview'
         : staffTab === 'orders'
           ? 'Staff / Purchase orders'
-          : staffTab === 'catalog'
-            ? 'Staff / Catalog & fleet'
-            : 'Staff / Maintenance';
+          : staffTab === 'schedule'
+            ? 'Staff / Fleet schedule'
+            : staffTab === 'catalog'
+              ? 'Staff / Catalog & fleet'
+              : 'Staff / Maintenance';
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -225,6 +242,21 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setStaffTab('schedule');
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                staffTab === 'schedule'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <CalendarRange className="h-4 w-4 shrink-0" />
+              <span>Fleet schedule</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setStaffTab('catalog');
                 setMobileMenuOpen(false);
               }}
@@ -235,7 +267,7 @@ export default function App() {
               }`}
             >
               <Package className="h-4 w-4 shrink-0" />
-              <span>Catalog & fleet</span>
+              <span>Catalog &amp; fleet</span>
             </button>
             <button
               type="button"
@@ -270,13 +302,13 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 lg:flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-white lg:sticky lg:top-0 lg:block lg:h-screen">
+      <aside className="no-print hidden w-60 shrink-0 border-r border-slate-200 bg-white lg:sticky lg:top-0 lg:block lg:h-screen">
         {sidebarContent}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
           <div className="w-64 border-r border-slate-200 bg-white">{sidebarContent}</div>
           <div
             className="flex-1 bg-slate-900/30"
@@ -288,7 +320,7 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs lg:px-8">
+        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -304,12 +336,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (role === 'customer') {
-                setCustomerTab('rent');
-              } else {
-                setRole('customer');
-                setCustomerTab('rent');
-              }
+              setRole('customer');
+              setCustomerTab('rent');
             }}
             className="whitespace-nowrap shrink-0 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800"
           >
@@ -317,9 +345,9 @@ export default function App() {
           </button>
         </header>
 
-        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 lg:px-8 lg:py-8">
+        <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 lg:px-8 lg:py-8">
           {banner && (
-            <div className="mb-6 flex items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            <div className="no-print mb-6 flex items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
               <span>{banner}</span>
               <button
                 type="button"
@@ -355,6 +383,14 @@ export default function App() {
 
           {role === 'staff' && staffTab === 'orders' && (
             <StaffOrdersView orders={orders} loading={loading} onRefresh={refreshAll} />
+          )}
+
+          {role === 'staff' && staffTab === 'schedule' && (
+            <StaffScheduleView
+              rows={scheduleRows}
+              loading={loading}
+              onOpenOrders={() => setStaffTab('orders')}
+            />
           )}
 
           {role === 'staff' && staffTab === 'catalog' && (

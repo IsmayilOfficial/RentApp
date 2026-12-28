@@ -24,6 +24,14 @@ export function CustomerRentView({ onOrderCreated }: CustomerRentViewProps) {
   const [bookingPlant, setBookingPlant] = useState<PlantInventoryEntryDTO | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // Customer details for booking modal
+  const [companyName, setCompanyName] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [siteAddress, setSiteAddress] = useState('');
+  const [reference, setReference] = useState('');
+
   const rentalDays = calculateRentalDays(startDate, endDate);
 
   async function runSearch(name = queryName, start = startDate, end = endDate) {
@@ -50,12 +58,20 @@ export function CustomerRentView({ onOrderCreated }: CustomerRentViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleConfirmBooking() {
+  async function handleConfirmBooking(e: React.FormEvent) {
+    e.preventDefault();
     if (!bookingPlant) return;
     setSubmitting(true);
     setError(null);
     try {
-      const po = await api.createOrder(bookingPlant._id, startDate, endDate);
+      const po = await api.createOrder(bookingPlant._id, startDate, endDate, {
+        companyName,
+        contactName,
+        email,
+        phone,
+        siteAddress,
+        reference,
+      });
       setBookingPlant(null);
       onOrderCreated(po);
       await runSearch();
@@ -254,50 +270,114 @@ export function CustomerRentView({ onOrderCreated }: CustomerRentViewProps) {
         </div>
       )}
 
-      {/* Booking Confirmation Modal */}
+      {/* Booking Confirmation Modal with Customer Details */}
       {bookingPlant && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/40 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-po-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6">
+          <form
+            onSubmit={(e) => void handleConfirmBooking(e)}
+            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6"
+          >
             <h3 id="confirm-po-title" className="text-lg font-semibold text-slate-900">
               Confirm purchase order
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              An available unit will be reserved immediately and sent to staff for review.
+              Enter customer and delivery site details. An available unit will be reserved immediately.
             </p>
 
-            <dl className="mt-5 space-y-2.5 border-y border-slate-100 py-4 text-sm">
+            <dl className="mt-4 space-y-1.5 border-y border-slate-100 py-3 text-sm">
               <div className="flex justify-between gap-4">
                 <dt className="text-slate-500">Equipment</dt>
-                <dd className="text-right font-medium text-slate-900">{bookingPlant.name}</dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate-500">Specification</dt>
-                <dd className="text-right text-slate-700">{bookingPlant.description}</dd>
+                <dd className="text-right font-medium text-slate-900">
+                  {bookingPlant.name} — {bookingPlant.description}
+                </dd>
               </div>
               <div className="flex justify-between gap-4">
                 <dt className="text-slate-500">Rental period</dt>
                 <dd className="font-mono text-right tabular-nums text-slate-800">
-                  {startDate} to {endDate}
+                  {startDate} to {endDate} ({rentalDays}d × {formatCurrency(bookingPlant.price)})
                 </dd>
               </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate-500">Duration & rate</dt>
-                <dd className="font-mono text-right tabular-nums text-slate-800">
-                  {rentalDays} {rentalDays === 1 ? 'day' : 'days'} × {formatCurrency(bookingPlant.price)}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4 pt-1 text-base font-semibold">
+              <div className="flex justify-between gap-4 pt-1 font-semibold">
                 <dt className="text-slate-900">Estimated total</dt>
                 <dd className="font-mono tabular-nums text-slate-900">
                   {formatCurrency(rentalDays * bookingPlant.price)}
                 </dd>
               </div>
             </dl>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Company name
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="NordBuild OÜ"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Site contact person
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="Kalle Tamm"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Delivery site address
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={siteAddress}
+                  onChange={(e) => setSiteAddress(e.target.value)}
+                  placeholder="Narva mnt 44, Tartu"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Email (optional)
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="ops@company.ee"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Phone / Client PO ref (optional)
+                </label>
+                <input
+                  type="text"
+                  value={phone || reference}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    setReference(e.target.value);
+                  }}
+                  placeholder="+372 512 4890"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+            </div>
 
             <div className="mt-5 flex justify-end gap-3">
               <button
@@ -309,15 +389,14 @@ export function CustomerRentView({ onOrderCreated }: CustomerRentViewProps) {
                 Cancel
               </button>
               <button
-                type="button"
-                onClick={() => void handleConfirmBooking()}
+                type="submit"
                 disabled={submitting}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 {submitting ? 'Submitting...' : 'Submit order'}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

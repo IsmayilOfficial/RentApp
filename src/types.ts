@@ -24,6 +24,15 @@ export interface BusinessPeriod {
   endDate: string; // YYYY-MM-DD
 }
 
+export interface CustomerDetails {
+  companyName: string;
+  contactName: string;
+  email?: string;
+  phone?: string;
+  siteAddress: string;
+  reference?: string;
+}
+
 export interface PlantInventoryEntry {
   id: number;
   name: string;
@@ -42,6 +51,7 @@ export interface PlantReservation {
   id: number;
   plantId: number;
   schedule: BusinessPeriod;
+  completed?: boolean;
 }
 
 export interface MaintenancePlan {
@@ -68,6 +78,15 @@ export interface PurchaseOrder {
   total: number;
   status: POStatus;
   period: BusinessPeriod;
+  customer: CustomerDetails;
+  returnedAt?: string;
+  returnCondition?: EquipmentCondition;
+  inspectionNotes?: string;
+  allocatedSummary?: {
+    id: number;
+    serialNumber: string;
+    equipmentCondition: EquipmentCondition;
+  }[];
 }
 
 export interface HateoasLink {
@@ -109,6 +128,10 @@ export interface PurchaseOrderDTO {
     serialNumber: string;
     equipmentCondition: EquipmentCondition;
   }[];
+  customer: CustomerDetails;
+  returnedAt?: string;
+  returnCondition?: EquipmentCondition;
+  inspectionNotes?: string;
   status: POStatus;
   total: number;
   _links: Record<string, HateoasLink>;
@@ -143,6 +166,31 @@ export interface YearlyMaintenanceCostDTO {
   totalCost: number;
 }
 
+export interface ScheduleEventDTO {
+  eventId: string;
+  type: 'RENTAL' | 'MAINTENANCE';
+  title: string;
+  subtitle: string;
+  startDate: string;
+  endDate: string;
+  poId?: number;
+  poStatus?: POStatus;
+  customerName?: string;
+  taskId?: number;
+  workType?: TypeOfWork;
+  cost?: number;
+}
+
+export interface ScheduleUnitRowDTO {
+  unitId: number;
+  serialNumber: string;
+  plantEntryId: number;
+  plantName: string;
+  plantDescription: string;
+  equipmentCondition: EquipmentCondition;
+  events: ScheduleEventDTO[];
+}
+
 export interface OverviewDTO {
   fleetTotal: number;
   serviceableCount: number;
@@ -151,8 +199,10 @@ export interface OverviewDTO {
   pendingPOCount: number;
   preallocatedPOCount: number;
   openPOCount: number;
+  closedPOCount: number;
   rejectedPOCount: number;
   openRevenue: number;
+  closedRevenue: number;
   maintenanceCostTotal: number;
   recentOrders: PurchaseOrderDTO[];
   needsAttentionItems: PlantInventoryItemDTO[];
@@ -166,6 +216,7 @@ export interface CreatePurchaseOrderInput {
     id?: number;
     name?: string;
   };
+  customer?: Partial<CustomerDetails>;
 }
 
 export class PlantNotFoundException extends Error {

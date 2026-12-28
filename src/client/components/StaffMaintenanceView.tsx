@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Download, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import {
   TypeOfWork,
@@ -8,6 +8,7 @@ import {
   type YearlyMaintenanceCostDTO,
 } from '../../types';
 import {
+  downloadCsv,
   formatConditionLabel,
   formatCurrency,
   formatWorkType,
@@ -30,6 +31,8 @@ export function StaffMaintenanceView({
   loading,
   onRefresh,
 }: StaffMaintenanceViewProps) {
+  const [search, setSearch] = useState('');
+  const [workFilter, setWorkFilter] = useState<'ALL' | TypeOfWork>('ALL');
   const [showModal, setShowModal] = useState(false);
   const [plantId, setPlantId] = useState<number>(items[0]?._id ?? 1);
   const [description, setDescription] = useState('');
@@ -41,6 +44,55 @@ export function StaffMaintenanceView({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const maxTotal = Math.max(1, ...costs.map((c) => c.totalCost));
+
+  const filteredPlans = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return plans
+      .map((plan) => {
+        const tasks = plan.tasks.filter((t) => {
+          if (workFilter !== 'ALL' && t.typeOfWork !== workFilter) return false;
+          if (!q) return true;
+          return (
+            plan.serialNumber.toLowerCase().includes(q) ||
+            plan.plantName.toLowerCase().includes(q) ||
+            t.description.toLowerCase().includes(q)
+          );
+        });
+        return { ...plan, tasks };
+      })
+      .filter((plan) => {
+        if (workFilter !== 'ALL' && plan.tasks.length === 0) return false;
+        if (!q) return true;
+        return (
+          plan.serialNumber.toLowerCase().includes(q) ||
+          plan.plantName.toLowerCase().includes(q) ||
+          plan.tasks.length > 0
+        );
+      });
+  }, [plans, search, workFilter]);
+
+  function handleExportCsv() {
+    const rows: (string | number)[][] = [];
+    for (const plan of filteredPlans) {
+      for (const task of plan.tasks) {
+        rows.push([
+          plan.yearOfAction,
+          plan.serialNumber,
+          plan.plantName,
+          task.description,
+          formatWorkType(task.typeOfWork),
+          task.schedule.startDate,
+          task.schedule.endDate,
+          task.price,
+        ]);
+      }
+    }
+    downloadCsv(
+      'maintenance-tasks.csv',
+      ['Year', 'Serial', 'Model', 'Task Description', 'Work Type', 'Start Date', 'End Date', 'Cost EUR'],
+      rows
+    );
+  }
 
   async function handleCreateTask(e: React.FormEvent) {
     e.preventDefault();
@@ -94,19 +146,29 @@ export function StaffMaintenanceView({
             Schedule preventive, corrective, and operative work and monitor annual service spend.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (items.length > 0 && !items.some((i) => i._id === plantId)) {
-              setPlantId(items[0]._id);
-            }
-            setShowModal(true);
-          }}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Schedule task
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (items.length > 0 && !items.some((i) => i._id === plantId)) {
+                setPlantId(items[0]._id);
+              }
+              setShowModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Schedule task
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -148,16 +210,49 @@ export function StaffMaintenanceView({
         ))}
       </div>
 
+      {/* Filter Bar */}
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search unit serial, model, or task..."
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+          />
+        </div>
+
+        <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+          {(['ALL', TypeOfWork.PREVENTIVE, TypeOfWork.CORRECTIVE, TypeOfWork.OPERATIVE] as const).map(
+            (type) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => setWorkFilter(type)}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  workFilter === type
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {type === 'ALL' ? 'All types' : formatWorkType(type)}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
       {/* Plans List */}
       {loading ? (
         <div className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white" />
-      ) : plans.length === 0 ? (
+      ) : filteredPlans.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">
-          No maintenance plans found.
+          No maintenance plans match your search or work type filter.
         </div>
       ) : (
         <div className="space-y-4">
-          {plans.map((plan) => (
+          {filteredPlans.map((plan) => (
             <div key={plan.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                 <div>
@@ -180,7 +275,7 @@ export function StaffMaintenanceView({
                 </div>
                 <div className="text-right">
                   <div className="font-mono text-sm font-semibold tabular-nums text-slate-900">
-                    {formatCurrency(plan.totalCost)}
+                    {formatCurrency(plan.tasks.reduce((sum, t) => sum + t.price, 0))}
                   </div>
                   <div className="text-[11px] text-slate-500">
                     {plan.tasks.length} {plan.tasks.length === 1 ? 'task' : 'tasks'}

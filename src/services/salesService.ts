@@ -2,13 +2,15 @@ import { calculateRentalDays, store } from '../data/store.js';
 import {
   BusinessPeriod,
   CreatePurchaseOrderInput,
+  CustomerDetails,
+  EquipmentCondition,
   POStatus,
   PlantReservation,
   PurchaseOrder,
   PurchaseOrderDTO,
   ValidationError,
 } from '../types.js';
-import { findAvailableItems, toEntryDTO } from './inventoryService.js';
+import { findAvailableItems, isReservedDuring, toEntryDTO } from './inventoryService.js';
 
 function todayIso(): string {
   const now = new Date();
@@ -42,6 +44,17 @@ export function validateBusinessPeriod(period?: Partial<BusinessPeriod>): Busine
   return { startDate: period.startDate, endDate: period.endDate };
 }
 
+function normalizeCustomerDetails(input?: Partial<CustomerDetails>): CustomerDetails {
+  const companyName = (input?.companyName ?? '').trim() || 'Direct Walk-in Customer';
+  const contactName = (input?.contactName ?? '').trim() || 'Site Contact';
+  const siteAddress = (input?.siteAddress ?? '').trim() || 'To be confirmed';
+  const email = input?.email?.trim() || undefined;
+  const phone = input?.phone?.trim() || undefined;
+  const reference = input?.reference?.trim() || undefined;
+
+  return { companyName, contactName, siteAddress, email, phone, reference };
+}
+
 function computePOPrice(po: PurchaseOrder): number {
   const days = calculateRentalDays(po.period.startDate, po.period.endDate);
   if (po.reservationIds.length > 0) {
@@ -68,7 +81,7 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
   }
 
   const rentalDays = calculateRentalDays(po.period.startDate, po.period.endDate);
-  const allocatedItems = po.reservationIds
+  const liveAllocated = po.reservationIds
     .map((resId) => {
       const res = store.reservations.get(resId);
       if (!res) return null;
@@ -82,6 +95,9 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
+  const allocatedItems =
+    liveAllocated.length > 0 ? liveAllocated : (po.allocatedSummary ?? []);
+
   const links: Record<string, { href: string }> = {
     self: { href: `${baseUrl}/api/po/orders/${po.id}` },
   };
@@ -93,6 +109,9 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
   } else if (po.status === POStatus.PREALLOCATED) {
     links.confirm = { href: `${baseUrl}/api/po/order/${po.id}/confirmpreallocate` };
     links.reject = { href: `${baseUrl}/api/po/order/${po.id}/rejectpreallocate` };
+  } else if (po.status === POStatus.OPEN) {
+    links.close = { href: `${baseUrl}/api/po/order/${po.id}/close` };
+    links.extend = { href: `${baseUrl}/api/po/order/${po.id}/extend` };
   }
 
   return {
@@ -103,6 +122,10 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     issueData: po.issueData,
     plant: toEntryDTO(plant, baseUrl),
     allocatedItems,
+    customer: { ...po.customer },
+    returnedAt: po.returnedAt,
+    returnCondition: po.returnCondition,
+    inspectionNotes: po.inspectionNotes,
     status: po.status,
     total: po.total || computePOPrice(po),
     _links: links,
@@ -126,7 +149,6 @@ function allocatePlantToPO(po: PurchaseOrder): void {
     throw new ValidationError('Plant not found', 404);
   }
 
-  // Prefer an exact catalog entry match first
   const exactItems = findAvailableItems(plant.id, po.period);
   const availableItems = exactItems.length > 0 ? exactItems : findAvailableItems(plant.name, po.period);
 
@@ -190,6 +212,7 @@ export function createPO(input: CreatePurchaseOrderInput, baseUrl = ''): Purchas
     total: 0,
     status: POStatus.PENDING,
     period,
+    customer: normalizeCustomerDetails(input.customer),
   };
 
   allocatePlantToPO(po);
@@ -261,7 +284,6 @@ export function directPlantAllocation(
     throw new ValidationError('Invalid plant inventory item', 404);
   }
 
-  // Replace any auto-assigned reservation with the staff-chosen item
   while (po.reservationIds.length > 0) {
     const oldResId = po.reservationIds.shift();
     if (oldResId !== undefined) store.reservations.delete(oldResId);
@@ -274,6 +296,116 @@ export function directPlantAllocation(
   };
   store.reservations.set(reservation.id, reservation);
   po.reservationIds.push(reservation.id);
+  po.total = computePOPrice(po);
+  store.purchaseOrders.set(po.id, po);
+
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function extendPurchaseOrder(
+  id: number,
+  input: { startDate?: string; endDate?: string },
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(id, null, 'Invalid purchase order');
+  if (
+    po.status !== POStatus.OPEN &&
+    po.status !== POStatus.PENDING &&
+    po.status !== POStatus.PREALLOCATED
+  ) {
+    throw new ValidationError('Only pending, preallocated, or open orders can have dates modified', 400);
+  }
+
+  const nextStart = input.startDate?.trim() || po.period.startDate;
+  const nextEnd = input.endDate?.trim() || po.period.endDate;
+
+  if (!isValidIsoDate(nextStart) || !isValidIsoDate(nextEnd)) {
+    throw new ValidationError('Valid YYYY-MM-DD start and end dates are required');
+  }
+  if (nextStart > nextEnd) {
+    throw new ValidationError('Start date cannot be after end date');
+  }
+  const today = todayIso();
+  if (nextEnd < today) {
+    throw new ValidationError('End date cannot be in the past');
+  }
+  if (po.status !== POStatus.OPEN && nextStart < today) {
+    throw new ValidationError('Start date cannot be in the past for unconfirmed orders');
+  }
+
+  const nextPeriod: BusinessPeriod = { startDate: nextStart, endDate: nextEnd };
+  const excludeIds = new Set(po.reservationIds);
+
+  for (const resId of po.reservationIds) {
+    const res = store.reservations.get(resId);
+    if (!res) continue;
+    if (isReservedDuring(res.plantId, nextPeriod, excludeIds)) {
+      const item = store.items.get(res.plantId);
+      throw new ValidationError(
+        `Unit ${item?.serialNumber ?? res.plantId} is already reserved during ${nextStart} to ${nextEnd}`,
+        409
+      );
+    }
+  }
+
+  po.period = nextPeriod;
+  for (const resId of po.reservationIds) {
+    const res = store.reservations.get(resId);
+    if (res) {
+      res.schedule = { ...nextPeriod };
+      store.reservations.set(res.id, res);
+    }
+  }
+  po.total = computePOPrice(po);
+  store.purchaseOrders.set(po.id, po);
+
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function closePurchaseOrder(
+  id: number,
+  input: {
+    returnCondition?: EquipmentCondition;
+    inspectionNotes?: string;
+    returnedAt?: string;
+  },
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(id, POStatus.OPEN, 'Only open purchase orders can be returned and closed');
+  const returnCondition = input.returnCondition ?? EquipmentCondition.SERVICEABLE;
+
+  if (!Object.values(EquipmentCondition).includes(returnCondition)) {
+    throw new ValidationError('Invalid return inspection condition');
+  }
+
+  const returnedAt =
+    input.returnedAt && isValidIsoDate(input.returnedAt) ? input.returnedAt : todayIso();
+  const inspectionNotes = (input.inspectionNotes ?? '').trim() || undefined;
+
+  const summary: NonNullable<PurchaseOrder['allocatedSummary']> = [];
+  for (const resId of po.reservationIds) {
+    const res = store.reservations.get(resId);
+    if (!res) continue;
+    res.completed = true;
+    store.reservations.set(res.id, res);
+
+    const item = store.items.get(res.plantId);
+    if (item) {
+      item.equipmentCondition = returnCondition;
+      store.items.set(item.id, item);
+      summary.push({
+        id: item.id,
+        serialNumber: item.serialNumber,
+        equipmentCondition: returnCondition,
+      });
+    }
+  }
+
+  po.allocatedSummary = summary;
+  po.status = POStatus.CLOSED;
+  po.returnedAt = returnedAt;
+  po.returnCondition = returnCondition;
+  po.inspectionNotes = inspectionNotes;
   po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
 

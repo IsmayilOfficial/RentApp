@@ -25,8 +25,14 @@ function diffInDays(from: Date, to: Date): number {
   return Math.floor((to.getTime() - from.getTime()) / MS_PER_DAY);
 }
 
-export function isReservedDuring(plantItemId: number, period: BusinessPeriod): boolean {
+export function isReservedDuring(
+  plantItemId: number,
+  period: BusinessPeriod,
+  excludeReservationIds?: Set<number>
+): boolean {
   for (const res of store.reservations.values()) {
+    if (res.completed) continue;
+    if (excludeReservationIds?.has(res.id)) continue;
     if (res.plantId !== plantItemId) continue;
     if (period.startDate <= res.schedule.endDate && period.endDate >= res.schedule.startDate) {
       return true;
@@ -84,7 +90,7 @@ export function toEntryDTO(
 export function toItemDTO(item: PlantInventoryItem, baseUrl = ''): PlantInventoryItemDTO {
   const entry = store.entries.get(item.plantInfoId);
   const activeReservations = Array.from(store.reservations.values()).filter(
-    (r) => r.plantId === item.id
+    (r) => !r.completed && r.plantId === item.id
   ).length;
 
   return {

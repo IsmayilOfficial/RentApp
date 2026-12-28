@@ -15,9 +15,11 @@ import {
 } from './src/services/inventoryService.js';
 import {
   acceptPO,
+  closePurchaseOrder,
   confirmPreAllocation,
   createPO,
   directPlantAllocation,
+  extendPurchaseOrder,
   fetchPurchaseOrder,
   findPendingPOs,
   findPreallocatedPOs,
@@ -30,6 +32,7 @@ import {
   createMaintenancePlan,
   createMaintenanceTask,
   deleteMaintenanceTask,
+  getFleetSchedule,
   getOverviewMetrics,
   getYearlyMaintenanceCosts,
   listMaintenancePlans,
@@ -300,6 +303,11 @@ app.post('/api/po/order/:id/preallocate', (req: Request, res: Response, next: Ne
   }
 });
 
+// Fleet Timeline Schedule (/api/schedule)
+app.get('/api/schedule', (_req: Request, res: Response) => {
+  res.json(getFleetSchedule());
+});
+
 app.post('/api/po/order/:po_id/allocateItem/:item_id', (req: Request, res: Response, next: NextFunction) => {
   try {
     const updatedPO = directPlantAllocation(
@@ -309,6 +317,36 @@ app.post('/api/po/order/:po_id/allocateItem/:item_id', (req: Request, res: Respo
     );
     res.setHeader('Location', updatedPO._links.self.href);
     res.status(201).json(updatedPO);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/po/order/:id/extend', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updatedPO = extendPurchaseOrder(
+      Number(req.params.id),
+      (req.body ?? {}) as { startDate?: string; endDate?: string },
+      getBaseUrl(req)
+    );
+    res.json(updatedPO);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/po/order/:id/close', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const closedPO = closePurchaseOrder(
+      Number(req.params.id),
+      (req.body ?? {}) as {
+        returnCondition?: EquipmentCondition;
+        inspectionNotes?: string;
+        returnedAt?: string;
+      },
+      getBaseUrl(req)
+    );
+    res.json(closedPO);
   } catch (err) {
     next(err);
   }

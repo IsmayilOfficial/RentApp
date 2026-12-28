@@ -11,7 +11,7 @@ import {
 interface StaffOverviewViewProps {
   overview: OverviewDTO | null;
   loading: boolean;
-  onNavigate: (tab: 'orders' | 'catalog' | 'maintenance') => void;
+  onNavigate: (tab: 'orders' | 'schedule' | 'catalog' | 'maintenance') => void;
 }
 
 export function StaffOverviewView({ overview, loading, onNavigate }: StaffOverviewViewProps) {
@@ -34,13 +34,22 @@ export function StaffOverviewView({ overview, loading, onNavigate }: StaffOvervi
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          Operations overview
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Live snapshot across fleet stock, purchase orders, and maintenance spend.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            Operations overview
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Live snapshot across fleet stock, purchase orders, and maintenance spend.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('schedule')}
+          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          Open fleet schedule
+        </button>
       </div>
 
       {/* KPI Strip */}
@@ -66,12 +75,12 @@ export function StaffOverviewView({ overview, loading, onNavigate }: StaffOvervi
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">Committed order value</p>
+          <p className="text-xs font-medium text-slate-500">Active &amp; settled revenue</p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
-            {formatCurrency(overview.openRevenue)}
+            {formatCurrency(overview.openRevenue + overview.closedRevenue)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {overview.openPOCount} open orders
+            {overview.openPOCount} open · {overview.closedPOCount} closed
           </p>
         </div>
 
@@ -104,7 +113,7 @@ export function StaffOverviewView({ overview, loading, onNavigate }: StaffOvervi
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-medium text-slate-500">
                   <th className="px-5 py-2.5">Order</th>
-                  <th className="px-5 py-2.5">Equipment</th>
+                  <th className="px-5 py-2.5">Customer &amp; unit</th>
                   <th className="px-5 py-2.5">Dates</th>
                   <th className="px-5 py-2.5 text-right">Total</th>
                   <th className="px-5 py-2.5">Status</th>
@@ -117,9 +126,9 @@ export function StaffOverviewView({ overview, loading, onNavigate }: StaffOvervi
                       PO-{String(po._id).padStart(4, '0')}
                     </td>
                     <td className="px-5 py-3">
-                      <span className="font-medium text-slate-900">{po.plant.name}</span>
+                      <span className="font-medium text-slate-900">{po.customer.companyName}</span>
                       <span className="ml-2 text-xs text-slate-500">
-                        {po.allocatedItems.map((i) => i.serialNumber).join(', ') || 'Unassigned'}
+                        {po.plant.name} ({po.allocatedItems.map((i) => i.serialNumber).join(', ') || 'Unassigned'})
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-5 py-3 font-mono text-xs tabular-nums text-slate-600">

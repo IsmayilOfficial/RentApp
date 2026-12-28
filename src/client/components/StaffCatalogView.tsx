@@ -1,12 +1,17 @@
-import React, { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import {
   EquipmentCondition,
   type PlantInventoryEntryDTO,
   type PlantInventoryItemDTO,
 } from '../../types';
-import { formatConditionLabel, formatCurrency, getConditionTextClass } from '../utils';
+import {
+  downloadCsv,
+  formatConditionLabel,
+  formatCurrency,
+  getConditionTextClass,
+} from '../utils';
 
 interface StaffCatalogViewProps {
   entries: PlantInventoryEntryDTO[];
@@ -17,9 +22,10 @@ interface StaffCatalogViewProps {
 
 export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCatalogViewProps) {
   const [subTab, setSubTab] = useState<'entries' | 'items'>('entries');
+  const [search, setSearch] = useState('');
+  const [conditionFilter, setConditionFilter] = useState<'ALL' | EquipmentCondition>('ALL');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Entry modal state
   const [entryModal, setEntryModal] = useState<{
     mode: 'create' | 'edit';
     id?: number;
@@ -28,7 +34,6 @@ export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCa
     price: string;
   } | null>(null);
 
-  // Item modal state
   const [itemModal, setItemModal] = useState<{
     mode: 'create' | 'edit';
     id?: number;
@@ -38,6 +43,59 @@ export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCa
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
+
+  const filteredEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(
+      (e) =>
+        e.name.toLowerCase().includes(q) ||
+        e.description.toLowerCase().includes(q) ||
+        String(e._id).includes(q)
+    );
+  }, [entries, search]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      if (conditionFilter !== 'ALL' && item.equipmentCondition !== conditionFilter) return false;
+      if (!q) return true;
+      return (
+        item.serialNumber.toLowerCase().includes(q) ||
+        item.name.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q)
+      );
+    });
+  }, [items, search, conditionFilter]);
+
+  function handleExportCsv() {
+    if (subTab === 'entries') {
+      downloadCsv(
+        'catalog-models.csv',
+        ['ID', 'Name', 'Specification', 'Daily Rate EUR', 'Fleet Units', 'Serviceable Units'],
+        filteredEntries.map((e) => [
+          e._id,
+          e.name,
+          e.description,
+          e.price,
+          e.totalUnits ?? 0,
+          e.serviceableUnits ?? 0,
+        ])
+      );
+    } else {
+      downloadCsv(
+        'fleet-units.csv',
+        ['Serial', 'Model', 'Specification', 'Condition', 'Active Reservations'],
+        filteredItems.map((i) => [
+          i.serialNumber,
+          i.name,
+          i.description,
+          formatConditionLabel(i.equipmentCondition),
+          i.activeReservations ?? 0,
+        ])
+      );
+    }
+  }
 
   async function saveEntry(e: React.FormEvent) {
     e.preventDefault();
@@ -118,38 +176,22 @@ export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCa
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Catalog & fleet
+            Catalog &amp; fleet
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Manage rentable plant models, daily rates, physical serial numbers, and equipment condition.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => setSubTab('entries')}
-              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                subTab === 'entries'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Catalog models <span className="font-mono tabular-nums opacity-70">{entries.length}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('items')}
-              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                subTab === 'items'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Fleet units <span className="font-mono tabular-nums opacity-70">{items.length}</span>
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
 
           {subTab === 'entries' ? (
             <button
@@ -177,6 +219,62 @@ export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCa
               Add unit
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Filter Toolbar */}
+      <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={subTab === 'entries' ? 'Search models...' : 'Search serial or model...'}
+              className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+            />
+          </div>
+
+          {subTab === 'items' && (
+            <select
+              value={conditionFilter}
+              onChange={(e) => setConditionFilter(e.target.value as 'ALL' | EquipmentCondition)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-amber-600 focus:outline-none"
+            >
+              <option value="ALL">All conditions</option>
+              {Object.values(EquipmentCondition).map((cond) => (
+                <option key={cond} value={cond}>
+                  {formatConditionLabel(cond)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="inline-flex items-center gap-1 self-start rounded-lg bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => setSubTab('entries')}
+            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              subTab === 'entries'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Catalog models <span className="font-mono tabular-nums opacity-70">{entries.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('items')}
+            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              subTab === 'items'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Fleet units <span className="font-mono tabular-nums opacity-70">{items.length}</span>
+          </button>
         </div>
       </div>
 
@@ -214,8 +312,14 @@ export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCa
                       Loading catalog...
                     </td>
                   </tr>
+                ) : filteredEntries.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">
+                      No catalog models match your search.
+                    </td>
+                  </tr>
                 ) : (
-                  entries.map((entry) => (
+                  filteredEntries.map((entry) => (
                     <tr key={entry._id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-500">
                         #{entry._id}
@@ -281,39 +385,47 @@ export function StaffCatalogView({ entries, items, loading, onRefresh }: StaffCa
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {items.map((item) => (
-                  <tr key={item._id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-medium text-slate-900">
-                      {item.serialNumber}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{item.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{item.description}</td>
-                    <td className={`px-4 py-3 text-xs font-medium ${getConditionTextClass(item.equipmentCondition)}`}>
-                      {formatConditionLabel(item.equipmentCondition)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-600">
-                      {item.activeReservations ?? 0}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setItemModal({
-                            mode: 'edit',
-                            id: item._id,
-                            plantEntry_Id: item.plantEntry_Id,
-                            serialNumber: item.serialNumber,
-                            equipmentCondition: item.equipmentCondition,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        Edit
-                      </button>
+                {filteredItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">
+                      No fleet units match your filter.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredItems.map((item) => (
+                    <tr key={item._id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-mono text-xs font-medium text-slate-900">
+                        {item.serialNumber}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">{item.name}</td>
+                      <td className="px-4 py-3 text-slate-600">{item.description}</td>
+                      <td className={`px-4 py-3 text-xs font-medium ${getConditionTextClass(item.equipmentCondition)}`}>
+                        {formatConditionLabel(item.equipmentCondition)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-600">
+                        {item.activeReservations ?? 0}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItemModal({
+                              mode: 'edit',
+                              id: item._id,
+                              plantEntry_Id: item.plantEntry_Id,
+                              serialNumber: item.serialNumber,
+                              equipmentCondition: item.equipmentCondition,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

@@ -1,17 +1,22 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { CalendarClock, CheckCircle2, Download, FileText, Search } from 'lucide-react';
 import { api } from '../api';
 import {
+  EquipmentCondition,
   POStatus,
   type PlantInventoryItemDTO,
   type PurchaseOrderDTO,
 } from '../../types';
 import {
+  downloadCsv,
   formatConditionLabel,
   formatCurrency,
   formatStatusLabel,
   getConditionTextClass,
   getStatusTextClass,
+  todayIso,
 } from '../utils';
+import { InvoiceModal } from './InvoiceModal';
 
 interface StaffOrdersViewProps {
   orders: PurchaseOrderDTO[];
@@ -21,6 +26,7 @@ interface StaffOrdersViewProps {
 
 export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewProps) {
   const [filter, setFilter] = useState<'ALL' | POStatus>('ALL');
+  const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -28,7 +34,35 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
   const [applicableItems, setApplicableItems] = useState<PlantInventoryItemDTO[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
 
-  const filtered = filter === 'ALL' ? orders : orders.filter((po) => po.status === filter);
+  const [extendingOrder, setExtendingOrder] = useState<PurchaseOrderDTO | null>(null);
+  const [extendStart, setExtendStart] = useState('');
+  const [extendEnd, setExtendEnd] = useState('');
+
+  const [closingOrder, setClosingOrder] = useState<PurchaseOrderDTO | null>(null);
+  const [returnCondition, setReturnCondition] = useState<EquipmentCondition>(
+    EquipmentCondition.SERVICEABLE
+  );
+  const [inspectionNotes, setInspectionNotes] = useState('');
+  const [returnedAt, setReturnedAt] = useState(() => todayIso());
+
+  const [invoiceOrder, setInvoiceOrder] = useState<PurchaseOrderDTO | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return orders.filter((po) => {
+      if (filter !== 'ALL' && po.status !== filter) return false;
+      if (!q) return true;
+      const poCode = `po-${String(po._id).padStart(4, '0')}`;
+      return (
+        poCode.includes(q) ||
+        po.plant.name.toLowerCase().includes(q) ||
+        po.customer.companyName.toLowerCase().includes(q) ||
+        po.customer.contactName.toLowerCase().includes(q) ||
+        po.customer.siteAddress.toLowerCase().includes(q) ||
+        po.allocatedItems.some((i) => i.serialNumber.toLowerCase().includes(q))
+      );
+    });
+  }, [orders, filter, search]);
 
   async function runAction(id: number, action: () => Promise<PurchaseOrderDTO>, successMsg: string) {
     setBusyId(id);
@@ -91,6 +125,96 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
     }
   }
 
+  function openExtendModal(po: PurchaseOrderDTO) {
+    setExtendingOrder(po);
+    setExtendStart(po.rentalPeriod.startDate);
+    setExtendEnd(po.rentalPeriod.endDate);
+    setFeedback(null);
+  }
+
+  async function handleExtendSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!extendingOrder) return;
+    const poId = extendingOrder._id;
+    setBusyId(poId);
+    setFeedback(null);
+    try {
+      await api.extendOrder(poId, { startDate: extendStart, endDate: extendEnd });
+      setExtendingOrder(null);
+      await onRefresh();
+      setFeedback({
+        type: 'success',
+        text: `Updated rental dates for PO-${String(poId).padStart(4, '0')} (${extendStart} to ${extendEnd}).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to extend rental dates.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openCloseModal(po: PurchaseOrderDTO) {
+    setClosingOrder(po);
+    setReturnCondition(EquipmentCondition.SERVICEABLE);
+    setInspectionNotes('');
+    setReturnedAt(todayIso());
+    setFeedback(null);
+  }
+
+  async function handleCloseSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!closingOrder) return;
+    const poId = closingOrder._id;
+    setBusyId(poId);
+    setFeedback(null);
+    try {
+      await api.closeOrder(poId, {
+        returnCondition,
+        inspectionNotes,
+        returnedAt,
+      });
+      setClosingOrder(null);
+      await onRefresh();
+      setFeedback({
+        type: 'success',
+        text: `Closed PO-${String(poId).padStart(4, '0')} and recorded unit condition (${formatConditionLabel(returnCondition)}).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to close purchase order.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function handleExportCsv() {
+    downloadCsv(
+      'staff-purchase-orders.csv',
+      ['Order', 'Issue Date', 'Company', 'Contact', 'Site Address', 'Equipment', 'Assigned Unit', 'Start Date', 'End Date', 'Days', 'Total EUR', 'Status', 'Returned At', 'Return Condition'],
+      filtered.map((po) => [
+        `PO-${String(po._id).padStart(4, '0')}`,
+        po.issueData,
+        po.customer.companyName,
+        po.customer.contactName,
+        po.customer.siteAddress,
+        po.plant.name,
+        po.allocatedItems.map((i) => i.serialNumber).join(' '),
+        po.rentalPeriod.startDate,
+        po.rentalPeriod.endDate,
+        po.rentalDays,
+        po.total,
+        po.status,
+        po.returnedAt ?? '',
+        po.returnCondition ?? '',
+      ])
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -99,32 +223,63 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
             Purchase orders
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Review incoming requests, preallocate or assign specific units, and confirm bookings.
+            Review incoming requests, assign or extend units, record returns, and print invoices.
           </p>
         </div>
 
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          disabled={filtered.length === 0}
+          className="inline-flex items-center gap-1.5 self-start whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export CSV
+        </button>
+      </div>
+
+      {/* Search & Filter Row */}
+      <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+        <div className="relative w-full lg:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search PO, customer, unit, model..."
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+          />
+        </div>
+
         <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-          {(['ALL', POStatus.PENDING, POStatus.PREALLOCATED, POStatus.OPEN, POStatus.REJECTED] as const).map(
-            (key) => {
-              const count =
-                key === 'ALL' ? orders.length : orders.filter((po) => po.status === key).length;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setFilter(key)}
-                  className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    filter === key
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {key === 'ALL' ? 'All' : formatStatusLabel(key)}{' '}
-                  <span className="font-mono tabular-nums opacity-70">{count}</span>
-                </button>
-              );
-            }
-          )}
+          {(
+            [
+              'ALL',
+              POStatus.PENDING,
+              POStatus.PREALLOCATED,
+              POStatus.OPEN,
+              POStatus.CLOSED,
+              POStatus.REJECTED,
+            ] as const
+          ).map((key) => {
+            const count =
+              key === 'ALL' ? orders.length : orders.filter((po) => po.status === key).length;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  filter === key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {key === 'ALL' ? 'All' : formatStatusLabel(key)}{' '}
+                <span className="font-mono tabular-nums opacity-70">{count}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -146,9 +301,10 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
                 <th className="px-4 py-3">Order</th>
+                <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Equipment</th>
                 <th className="px-4 py-3">Rental period</th>
-                <th className="px-4 py-3">Assigned unit</th>
+                <th className="px-4 py-3">Unit</th>
                 <th className="px-4 py-3 text-right">Total</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Workflow actions</th>
@@ -158,15 +314,15 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
               {loading ? (
                 [1, 2, 3, 4].map((n) => (
                   <tr key={n}>
-                    <td colSpan={7} className="px-4 py-3.5">
+                    <td colSpan={8} className="px-4 py-3.5">
                       <div className="h-4 w-full animate-pulse rounded bg-slate-100" />
                     </td>
                   </tr>
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
-                    No purchase orders in this status.
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-500">
+                    No purchase orders match your search or status filter.
                   </td>
                 </tr>
               ) : (
@@ -181,13 +337,17 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
                         </div>
                       </td>
                       <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">{po.customer.companyName}</div>
+                        <div className="text-xs text-slate-500">{po.customer.contactName}</div>
+                      </td>
+                      <td className="px-4 py-3">
                         <div className="font-medium text-slate-900">{po.plant.name}</div>
                         <div className="text-xs text-slate-500">{po.plant.description}</div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums text-slate-700">
                         <div>{po.rentalPeriod.startDate} to {po.rentalPeriod.endDate}</div>
                         <div className="text-[11px] text-slate-500">
-                          {po.rentalDays} {po.rentalDays === 1 ? 'day' : 'days'} × {formatCurrency(po.dailyRate)}
+                          {po.rentalDays}d × {formatCurrency(po.dailyRate)}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
@@ -198,103 +358,148 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
                       <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-sm font-medium tabular-nums text-slate-900">
                         {formatCurrency(po.total)}
                       </td>
-                      <td className={`whitespace-nowrap px-4 py-3 text-xs font-medium ${getStatusTextClass(po.status)}`}>
-                        {formatStatusLabel(po.status)}
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <div className={`text-xs font-medium ${getStatusTextClass(po.status)}`}>
+                          {formatStatusLabel(po.status)}
+                        </div>
+                        {po.returnCondition && (
+                          <div className="text-[11px] text-slate-500">
+                            {formatConditionLabel(po.returnCondition)}
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
-                        {po.status === POStatus.PENDING && (
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void openAllocateModal(po)}
-                              className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                            >
-                              Assign unit
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(
-                                  po._id,
-                                  () => api.preallocateOrder(po._id),
-                                  `PO-${String(po._id).padStart(4, '0')} moved to Preallocated.`
-                                )
-                              }
-                              className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              Preallocate
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(
-                                  po._id,
-                                  () => api.acceptOrder(po._id),
-                                  `PO-${String(po._id).padStart(4, '0')} accepted and opened.`
-                                )
-                              }
-                              className="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                            >
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(
-                                  po._id,
-                                  () => api.rejectPendingOrder(po._id),
-                                  `PO-${String(po._id).padStart(4, '0')} rejected and reservation released.`
-                                )
-                              }
-                              className="px-1.5 py-1.5 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceOrder(po)}
+                            title="View printable invoice"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <FileText className="h-3 w-3" />
+                            Invoice
+                          </button>
 
-                        {po.status === POStatus.PREALLOCATED && (
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(
-                                  po._id,
-                                  () => api.confirmPreallocation(po._id),
-                                  `Preallocation confirmed for PO-${String(po._id).padStart(4, '0')}.`
-                                )
-                              }
-                              className="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                            >
-                              Confirm preallocation
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(
-                                  po._id,
-                                  () => api.rejectPreallocation(po._id),
-                                  `Preallocation rejected for PO-${String(po._id).padStart(4, '0')}.`
-                                )
-                              }
-                              className="px-1.5 py-1.5 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        )}
+                          {po.status === POStatus.PENDING && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void openAllocateModal(po)}
+                                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                Assign unit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(
+                                    po._id,
+                                    () => api.preallocateOrder(po._id),
+                                    `PO-${String(po._id).padStart(4, '0')} moved to Preallocated.`
+                                  )
+                                }
+                                className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                Preallocate
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(
+                                    po._id,
+                                    () => api.acceptOrder(po._id),
+                                    `PO-${String(po._id).padStart(4, '0')} accepted and opened.`
+                                  )
+                                }
+                                className="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(
+                                    po._id,
+                                    () => api.rejectPendingOrder(po._id),
+                                    `PO-${String(po._id).padStart(4, '0')} rejected.`
+                                  )
+                                }
+                                className="px-1.5 py-1.5 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
 
-                        {(po.status === POStatus.OPEN ||
-                          po.status === POStatus.CLOSED ||
-                          po.status === POStatus.REJECTED) && (
-                          <span className="text-xs text-slate-400">No actions</span>
-                        )}
+                          {po.status === POStatus.PREALLOCATED && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openExtendModal(po)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                <CalendarClock className="h-3 w-3" />
+                                Dates
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(
+                                    po._id,
+                                    () => api.confirmPreallocation(po._id),
+                                    `Preallocation confirmed for PO-${String(po._id).padStart(4, '0')}.`
+                                  )
+                                }
+                                className="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(
+                                    po._id,
+                                    () => api.rejectPreallocation(po._id),
+                                    `Preallocation rejected for PO-${String(po._id).padStart(4, '0')}.`
+                                  )
+                                }
+                                className="px-1.5 py-1.5 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+
+                          {po.status === POStatus.OPEN && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openExtendModal(po)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                <CalendarClock className="h-3 w-3" />
+                                Extend dates
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openCloseModal(po)}
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Return &amp; close
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -370,6 +575,153 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
           </div>
         </div>
       )}
+
+      {/* Extend / Modify Dates Modal */}
+      {extendingOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={(e) => void handleExtendSubmit(e)}
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6"
+          >
+            <h3 className="text-lg font-semibold text-slate-900">
+              Modify rental dates · PO-{String(extendingOrder._id).padStart(4, '0')}
+            </h3>
+            <p className="mt-1 text-sm text-slate-600">
+              Availability will be checked for assigned unit{' '}
+              <span className="font-mono font-medium text-slate-900">
+                {extendingOrder.allocatedItems.map((i) => i.serialNumber).join(', ') || 'Pending'}
+              </span>{' '}
+              and total price will recalculate automatically.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Start date</label>
+                <input
+                  required
+                  type="date"
+                  value={extendStart}
+                  onChange={(e) => setExtendStart(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">End date</label>
+                <input
+                  required
+                  type="date"
+                  min={extendStart}
+                  value={extendEnd}
+                  onChange={(e) => setExtendEnd(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setExtendingOrder(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === extendingOrder._id}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                Update dates
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Return & Close Inspection Modal */}
+      {closingOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={(e) => void handleCloseSubmit(e)}
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6"
+          >
+            <h3 className="text-lg font-semibold text-slate-900">
+              Return &amp; inspect · PO-{String(closingOrder._id).padStart(4, '0')}
+            </h3>
+            <p className="mt-1 text-sm text-slate-600">
+              Returning{' '}
+              <span className="font-mono font-medium text-slate-900">
+                {closingOrder.allocatedItems.map((i) => i.serialNumber).join(', ')}
+              </span>{' '}
+              releases the unit reservation and updates its fleet condition.
+            </p>
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Return date</label>
+                <input
+                  required
+                  type="date"
+                  value={returnedAt}
+                  onChange={(e) => setReturnedAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Post-rental inspection condition
+                </label>
+                <select
+                  value={returnCondition}
+                  onChange={(e) => setReturnCondition(e.target.value as EquipmentCondition)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                >
+                  {Object.values(EquipmentCondition).map((cond) => (
+                    <option key={cond} value={cond}>
+                      {formatConditionLabel(cond)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Inspection notes
+                </label>
+                <textarea
+                  rows={3}
+                  value={inspectionNotes}
+                  onChange={(e) => setInspectionNotes(e.target.value)}
+                  placeholder="Fuel level, hydraulic checks, wear or damage notes..."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setClosingOrder(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === closingOrder._id}
+                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                Confirm return &amp; close
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {invoiceOrder && <InvoiceModal order={invoiceOrder} onClose={() => setInvoiceOrder(null)} />}
     </div>
   );
 }

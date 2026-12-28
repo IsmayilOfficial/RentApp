@@ -6,6 +6,8 @@ import {
   MaintenanceTask,
   OverviewDTO,
   POStatus,
+  ScheduleEventDTO,
+  ScheduleUnitRowDTO,
   TypeOfWork,
   ValidationError,
   YearlyMaintenanceCostDTO,
@@ -153,6 +155,79 @@ export function getYearlyMaintenanceCosts(): YearlyMaintenanceCostDTO[] {
   return Array.from(byYear.values()).sort((a, b) => a.year - b.year);
 }
 
+export function getFleetSchedule(): ScheduleUnitRowDTO[] {
+  // Build lookup from reservationId -> PurchaseOrder
+  const poByReservationId = new Map<number, { poId: number; status: POStatus; customerName: string; total: number }>();
+  for (const po of store.purchaseOrders.values()) {
+    for (const resId of po.reservationIds) {
+      poByReservationId.set(resId, {
+        poId: po.id,
+        status: po.status,
+        customerName: po.customer.companyName,
+        total: po.total,
+      });
+    }
+  }
+
+  return Array.from(store.items.values())
+    .sort((a, b) => a.serialNumber.localeCompare(b.serialNumber))
+    .map((item) => {
+      const entry = store.entries.get(item.plantInfoId);
+      const events: ScheduleEventDTO[] = [];
+
+      // Rental reservations assigned to this physical unit
+      for (const res of store.reservations.values()) {
+        if (res.plantId !== item.id) continue;
+        const poInfo = poByReservationId.get(res.id);
+        events.push({
+          eventId: `rental-${res.id}`,
+          type: 'RENTAL',
+          title: poInfo ? `PO-${String(poInfo.poId).padStart(4, '0')}` : `RES-${res.id}`,
+          subtitle: poInfo?.customerName ?? 'Direct reservation',
+          startDate: res.schedule.startDate,
+          endDate: res.schedule.endDate,
+          poId: poInfo?.poId,
+          poStatus: poInfo?.status ?? POStatus.OPEN,
+          customerName: poInfo?.customerName,
+          cost: poInfo?.total,
+        });
+      }
+
+      // Maintenance tasks assigned to plans for this physical unit
+      const unitPlanIds = new Set(
+        Array.from(store.maintenancePlans.values())
+          .filter((p) => p.plantId === item.id)
+          .map((p) => p.id)
+      );
+      for (const task of store.maintenanceTasks.values()) {
+        if (!unitPlanIds.has(task.planId)) continue;
+        events.push({
+          eventId: `maint-${task.id}`,
+          type: 'MAINTENANCE',
+          title: task.description,
+          subtitle: `${task.typeOfWork} maintenance`,
+          startDate: task.schedule.startDate,
+          endDate: task.schedule.endDate,
+          taskId: task.id,
+          workType: task.typeOfWork,
+          cost: task.price,
+        });
+      }
+
+      events.sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+      return {
+        unitId: item.id,
+        serialNumber: item.serialNumber,
+        plantEntryId: item.plantInfoId,
+        plantName: entry?.name ?? 'Unknown plant',
+        plantDescription: entry?.description ?? '',
+        equipmentCondition: item.equipmentCondition,
+        events,
+      };
+    });
+}
+
 export function getOverviewMetrics(baseUrl = ''): OverviewDTO {
   const items = listInventoryItems(baseUrl);
   const orders = listAllPurchaseOrders(baseUrl);
@@ -169,6 +244,10 @@ export function getOverviewMetrics(baseUrl = ''): OverviewDTO {
     .filter((po) => po.status === POStatus.OPEN || po.status === POStatus.PREALLOCATED)
     .reduce((sum, po) => sum + po.total, 0);
 
+  const closedRevenue = orders
+    .filter((po) => po.status === POStatus.CLOSED)
+    .reduce((sum, po) => sum + po.total, 0);
+
   const maintenanceCostTotal = yearlyCosts.reduce((sum, y) => sum + y.totalCost, 0);
 
   return {
@@ -179,8 +258,10 @@ export function getOverviewMetrics(baseUrl = ''): OverviewDTO {
     pendingPOCount: orders.filter((po) => po.status === POStatus.PENDING).length,
     preallocatedPOCount: orders.filter((po) => po.status === POStatus.PREALLOCATED).length,
     openPOCount: orders.filter((po) => po.status === POStatus.OPEN).length,
+    closedPOCount: orders.filter((po) => po.status === POStatus.CLOSED).length,
     rejectedPOCount: orders.filter((po) => po.status === POStatus.REJECTED).length,
     openRevenue,
+    closedRevenue,
     maintenanceCostTotal,
     recentOrders: orders.slice(0, 6),
     needsAttentionItems,

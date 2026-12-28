@@ -1,4 +1,5 @@
 import type {
+  CustomerDetails,
   EquipmentCondition,
   MaintenancePlanDTO,
   MaintenanceTask,
@@ -6,6 +7,7 @@ import type {
   PlantInventoryEntryDTO,
   PlantInventoryItemDTO,
   PurchaseOrderDTO,
+  ScheduleUnitRowDTO,
   TypeOfWork,
   YearlyMaintenanceCostDTO,
 } from '../types';
@@ -37,6 +39,8 @@ async function requestJson<T>(url: string, options?: RequestInit, allowStatuses:
 export const api = {
   getOverview: () => requestJson<OverviewDTO>('/api/overview'),
 
+  getSchedule: () => requestJson<ScheduleUnitRowDTO[]>('/api/schedule'),
+
   findAvailablePlants: (name: string, startDate: string, endDate: string) => {
     const params = new URLSearchParams({ name, startDate, endDate });
     return requestJson<PlantInventoryEntryDTO[]>(`/api/sales/plants?${params.toString()}`);
@@ -49,12 +53,18 @@ export const api = {
 
   listOrders: () => requestJson<PurchaseOrderDTO[]>('/api/po/orders'),
 
-  createOrder: (plantId: number, startDate: string, endDate: string) =>
+  createOrder: (
+    plantId: number,
+    startDate: string,
+    endDate: string,
+    customer?: Partial<CustomerDetails>
+  ) =>
     requestJson<PurchaseOrderDTO>('/api/po/orders', {
       method: 'POST',
       body: JSON.stringify({
         plant: { _id: plantId },
         rentalPeriod: { startDate, endDate },
+        customer,
       }),
     }),
 
@@ -75,6 +85,25 @@ export const api = {
 
   allocateItem: (poId: number, itemId: number) =>
     requestJson<PurchaseOrderDTO>(`/api/po/order/${poId}/allocateItem/${itemId}`, { method: 'POST' }),
+
+  extendOrder: (id: number, payload: { startDate?: string; endDate: string }) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/extend`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  closeOrder: (
+    id: number,
+    payload: {
+      returnCondition: EquipmentCondition;
+      inspectionNotes?: string;
+      returnedAt?: string;
+    }
+  ) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/close`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   listCatalogEntries: () => requestJson<PlantInventoryEntryDTO[]>('/api/catalog/entries'),
 

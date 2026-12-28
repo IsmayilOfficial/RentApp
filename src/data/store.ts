@@ -10,7 +10,7 @@ import {
   TypeOfWork,
 } from '../types.js';
 
-function dateOffsetIso(daysFromToday: number): string {
+export function dateOffsetIso(daysFromToday: number): string {
   const now = new Date();
   const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + daysFromToday));
   const y = target.getUTCFullYear();
@@ -29,7 +29,7 @@ export function calculateRentalDays(startDate: string, endDate: string): number 
 }
 
 // In-memory store seeded with all 14 catalog plants from plants-dataset.sql
-// plus full physical stock items, maintenance plans/tasks, and sample POs.
+// plus full physical stock items, maintenance plans/tasks, and sample POs across all lifecycle states.
 class InMemoryStore {
   entries: Map<number, PlantInventoryEntry> = new Map();
   items: Map<number, PlantInventoryItem> = new Map();
@@ -40,10 +40,10 @@ class InMemoryStore {
 
   private nextEntryId = 15;
   private nextItemId = 26;
-  private nextReservationId = 5;
+  private nextReservationId = 6;
   private nextPlanId = 5;
   private nextTaskId = 8;
-  private nextPurchaseOrderId = 5;
+  private nextPurchaseOrderId = 6;
 
   constructor() {
     this.seed();
@@ -105,8 +105,9 @@ class InMemoryStore {
     const reservations: PlantReservation[] = [
       { id: 1, plantId: 1, schedule: { startDate: dateOffsetIso(2), endDate: dateOffsetIso(5) } },
       { id: 2, plantId: 9, schedule: { startDate: dateOffsetIso(4), endDate: dateOffsetIso(7) } },
-      { id: 3, plantId: 20, schedule: { startDate: dateOffsetIso(1), endDate: dateOffsetIso(6) } },
+      { id: 3, plantId: 20, schedule: { startDate: dateOffsetIso(0), endDate: dateOffsetIso(5) } },
       { id: 4, plantId: 22, schedule: { startDate: dateOffsetIso(10), endDate: dateOffsetIso(14) } },
+      { id: 5, plantId: 12, schedule: { startDate: dateOffsetIso(-6), endDate: dateOffsetIso(-2) }, completed: true },
     ];
     for (const res of reservations) {
       this.reservations.set(res.id, res);
@@ -185,15 +186,16 @@ class InMemoryStore {
       this.maintenanceTasks.set(task.id, task);
     }
 
-    // Seed sample Purchase Orders covering every key workflow state
     const po1Start = dateOffsetIso(2);
     const po1End = dateOffsetIso(5);
     const po2Start = dateOffsetIso(4);
     const po2End = dateOffsetIso(7);
-    const po3Start = dateOffsetIso(1);
-    const po3End = dateOffsetIso(6);
+    const po3Start = dateOffsetIso(0);
+    const po3End = dateOffsetIso(5);
     const po4Start = dateOffsetIso(10);
     const po4End = dateOffsetIso(14);
+    const po5Start = dateOffsetIso(-6);
+    const po5End = dateOffsetIso(-2);
 
     const purchaseOrders: PurchaseOrder[] = [
       {
@@ -204,6 +206,14 @@ class InMemoryStore {
         total: calculateRentalDays(po1Start, po1End) * 150,
         status: POStatus.PENDING,
         period: { startDate: po1Start, endDate: po1End },
+        customer: {
+          companyName: 'NordBuild OÜ',
+          contactName: 'Kalle Tamm',
+          email: 'kalle@nordbuild.ee',
+          phone: '+372 512 4890',
+          siteAddress: 'Narva mnt 44, Tartu',
+          reference: 'NB-2026-14',
+        },
       },
       {
         id: 2,
@@ -213,6 +223,14 @@ class InMemoryStore {
         total: calculateRentalDays(po2Start, po2End) * 400,
         status: POStatus.PREALLOCATED,
         period: { startDate: po2Start, endDate: po2End },
+        customer: {
+          companyName: 'Harju Earthworks AS',
+          contactName: 'Marten Kask',
+          email: 'ops@harjuearthworks.ee',
+          phone: '+372 509 7731',
+          siteAddress: 'Paldiski mnt 112, Tallinn',
+          reference: 'HE-908',
+        },
       },
       {
         id: 3,
@@ -222,6 +240,14 @@ class InMemoryStore {
         total: calculateRentalDays(po3Start, po3End) * 200,
         status: POStatus.OPEN,
         period: { startDate: po3Start, endDate: po3End },
+        customer: {
+          companyName: 'Baltic Roadway Group',
+          contactName: 'Liisa Saar',
+          email: 'liisa.saar@balticroadway.ee',
+          phone: '+372 534 1120',
+          siteAddress: 'Ringtee 19, Tartu',
+          reference: 'BRG-441',
+        },
       },
       {
         id: 4,
@@ -231,6 +257,32 @@ class InMemoryStore {
         total: calculateRentalDays(po4Start, po4End) * 250,
         status: POStatus.REJECTED,
         period: { startDate: po4Start, endDate: po4End },
+        customer: {
+          companyName: 'Pärnu Civil Contractors',
+          contactName: 'Rasmus Sepp',
+          email: 'rasmus@parnucivil.ee',
+          siteAddress: 'Tallinna mnt 71, Pärnu',
+        },
+      },
+      {
+        id: 5,
+        reservationIds: [5],
+        plantId: 7,
+        issueData: dateOffsetIso(-7),
+        total: calculateRentalDays(po5Start, po5End) * 150,
+        status: POStatus.CLOSED,
+        period: { startDate: po5Start, endDate: po5End },
+        returnedAt: dateOffsetIso(-2),
+        returnCondition: EquipmentCondition.SERVICEABLE,
+        inspectionNotes: 'Returned clean with full fuel and intact swivel hydraulic lines.',
+        customer: {
+          companyName: 'Tartu Infra Partners',
+          contactName: 'Laura Mägi',
+          email: 'laura@tartuinfra.ee',
+          phone: '+372 556 3209',
+          siteAddress: 'Riia 82, Tartu',
+          reference: 'TIP-204',
+        },
       },
     ];
     for (const po of purchaseOrders) {

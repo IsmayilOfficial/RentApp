@@ -26,22 +26,33 @@ export function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function addDaysIso(days: number): string {
-  const now = new Date();
-  const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days));
+export function addDaysIso(days: number, baseIso?: string): string {
+  let baseUtc: number;
+  if (baseIso) {
+    const [by, bm, bd] = baseIso.split('-').map(Number);
+    baseUtc = Date.UTC(by, (bm || 1) - 1, bd || 1);
+  } else {
+    const now = new Date();
+    baseUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  }
+  const target = new Date(baseUtc + days * 24 * 60 * 60 * 1000);
   const y = target.getUTCFullYear();
   const m = String(target.getUTCMonth() + 1).padStart(2, '0');
   const d = String(target.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
-export function calculateRentalDays(startDate: string, endDate: string): number {
-  if (!startDate || !endDate || startDate > endDate) return 0;
-  const [sy, sm, sd] = startDate.split('-').map(Number);
-  const [ey, em, ed] = endDate.split('-').map(Number);
+export function diffDaysIso(startIso: string, endIso: string): number {
+  const [sy, sm, sd] = startIso.split('-').map(Number);
+  const [ey, em, ed] = endIso.split('-').map(Number);
   const start = Date.UTC(sy, (sm || 1) - 1, sd || 1);
   const end = Date.UTC(ey, (em || 1) - 1, ed || 1);
-  return Math.max(1, Math.floor((end - start) / (24 * 60 * 60 * 1000)) + 1);
+  return Math.floor((end - start) / (24 * 60 * 60 * 1000));
+}
+
+export function calculateRentalDays(startDate: string, endDate: string): number {
+  if (!startDate || !endDate || startDate > endDate) return 0;
+  return Math.max(1, diffDaysIso(startDate, endDate) + 1);
 }
 
 export function formatCurrency(value: number): string {
@@ -75,10 +86,10 @@ export function getStatusTextClass(status: POStatus): string {
       return 'text-amber-700';
     case POStatus.PENDING:
       return 'text-slate-700';
+    case POStatus.CLOSED:
+      return 'text-slate-600';
     case POStatus.REJECTED:
       return 'text-red-700';
-    default:
-      return 'text-slate-500';
   }
 }
 
@@ -117,4 +128,32 @@ export function formatWorkType(type: TypeOfWork): string {
     case TypeOfWork.OPERATIVE:
       return 'Operative';
   }
+}
+
+export function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: (string | number | undefined | null)[][]
+): void {
+  const escapeCell = (val: string | number | undefined | null): string => {
+    const str = val === undefined || val === null ? '' : String(val);
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const lines = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((row) => row.map(escapeCell).join(',')),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
