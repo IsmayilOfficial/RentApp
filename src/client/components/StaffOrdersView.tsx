@@ -1,0 +1,375 @@
+import React, { useState } from 'react';
+import { api } from '../api';
+import {
+  POStatus,
+  type PlantInventoryItemDTO,
+  type PurchaseOrderDTO,
+} from '../../types';
+import {
+  formatConditionLabel,
+  formatCurrency,
+  formatStatusLabel,
+  getConditionTextClass,
+  getStatusTextClass,
+} from '../utils';
+
+interface StaffOrdersViewProps {
+  orders: PurchaseOrderDTO[];
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+}
+
+export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewProps) {
+  const [filter, setFilter] = useState<'ALL' | POStatus>('ALL');
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [allocatingOrder, setAllocatingOrder] = useState<PurchaseOrderDTO | null>(null);
+  const [applicableItems, setApplicableItems] = useState<PlantInventoryItemDTO[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+
+  const filtered = filter === 'ALL' ? orders : orders.filter((po) => po.status === filter);
+
+  async function runAction(id: number, action: () => Promise<PurchaseOrderDTO>, successMsg: string) {
+    setBusyId(id);
+    setFeedback(null);
+    try {
+      await action();
+      await onRefresh();
+      setFeedback({ type: 'success', text: successMsg });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update purchase order.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function openAllocateModal(po: PurchaseOrderDTO) {
+    setAllocatingOrder(po);
+    setLoadingItems(true);
+    setFeedback(null);
+    try {
+      const items = await api.findApplicableItems(
+        po.plant._id,
+        po.rentalPeriod.startDate,
+        po.rentalPeriod.endDate
+      );
+      setApplicableItems(items);
+    } catch (err) {
+      setApplicableItems([]);
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to load available fleet items.',
+      });
+    } finally {
+      setLoadingItems(false);
+    }
+  }
+
+  async function handleAssignItem(item: PlantInventoryItemDTO) {
+    if (!allocatingOrder) return;
+    const poId = allocatingOrder._id;
+    setBusyId(poId);
+    try {
+      await api.allocateItem(poId, item._id);
+      setAllocatingOrder(null);
+      await onRefresh();
+      setFeedback({
+        type: 'success',
+        text: `Assigned unit ${item.serialNumber} to PO-${String(poId).padStart(4, '0')}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to assign item.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            Purchase orders
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Review incoming requests, preallocate or assign specific units, and confirm bookings.
+          </p>
+        </div>
+
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+          {(['ALL', POStatus.PENDING, POStatus.PREALLOCATED, POStatus.OPEN, POStatus.REJECTED] as const).map(
+            (key) => {
+              const count =
+                key === 'ALL' ? orders.length : orders.filter((po) => po.status === key).length;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFilter(key)}
+                  className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    filter === key
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {key === 'ALL' ? 'All' : formatStatusLabel(key)}{' '}
+                  <span className="font-mono tabular-nums opacity-70">{count}</span>
+                </button>
+              );
+            }
+          )}
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`rounded-lg border px-4 py-3 text-sm ${
+            feedback.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                <th className="px-4 py-3">Order</th>
+                <th className="px-4 py-3">Equipment</th>
+                <th className="px-4 py-3">Rental period</th>
+                <th className="px-4 py-3">Assigned unit</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Workflow actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                [1, 2, 3, 4].map((n) => (
+                  <tr key={n}>
+                    <td colSpan={7} className="px-4 py-3.5">
+                      <div className="h-4 w-full animate-pulse rounded bg-slate-100" />
+                    </td>
+                  </tr>
+                ))
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
+                    No purchase orders in this status.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((po) => {
+                  const busy = busyId === po._id;
+                  return (
+                    <tr key={po._id} className="hover:bg-slate-50/70">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-medium tabular-nums text-slate-900">
+                        PO-{String(po._id).padStart(4, '0')}
+                        <div className="font-sans text-[11px] font-normal text-slate-400">
+                          Issued {po.issueData}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">{po.plant.name}</div>
+                        <div className="text-xs text-slate-500">{po.plant.description}</div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums text-slate-700">
+                        <div>{po.rentalPeriod.startDate} to {po.rentalPeriod.endDate}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {po.rentalDays} {po.rentalDays === 1 ? 'day' : 'days'} × {formatCurrency(po.dailyRate)}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                        {po.allocatedItems.length > 0
+                          ? po.allocatedItems.map((i) => i.serialNumber).join(', ')
+                          : 'Unassigned'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-sm font-medium tabular-nums text-slate-900">
+                        {formatCurrency(po.total)}
+                      </td>
+                      <td className={`whitespace-nowrap px-4 py-3 text-xs font-medium ${getStatusTextClass(po.status)}`}>
+                        {formatStatusLabel(po.status)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        {po.status === POStatus.PENDING && (
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void openAllocateModal(po)}
+                              className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              Assign unit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  po._id,
+                                  () => api.preallocateOrder(po._id),
+                                  `PO-${String(po._id).padStart(4, '0')} moved to Preallocated.`
+                                )
+                              }
+                              className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              Preallocate
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  po._id,
+                                  () => api.acceptOrder(po._id),
+                                  `PO-${String(po._id).padStart(4, '0')} accepted and opened.`
+                                )
+                              }
+                              className="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  po._id,
+                                  () => api.rejectPendingOrder(po._id),
+                                  `PO-${String(po._id).padStart(4, '0')} rejected and reservation released.`
+                                )
+                              }
+                              className="px-1.5 py-1.5 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+
+                        {po.status === POStatus.PREALLOCATED && (
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  po._id,
+                                  () => api.confirmPreallocation(po._id),
+                                  `Preallocation confirmed for PO-${String(po._id).padStart(4, '0')}.`
+                                )
+                              }
+                              className="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              Confirm preallocation
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  po._id,
+                                  () => api.rejectPreallocation(po._id),
+                                  `Preallocation rejected for PO-${String(po._id).padStart(4, '0')}.`
+                                )
+                              }
+                              className="px-1.5 py-1.5 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+
+                        {(po.status === POStatus.OPEN ||
+                          po.status === POStatus.CLOSED ||
+                          po.status === POStatus.REJECTED) && (
+                          <span className="text-xs text-slate-400">No actions</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Direct Item Allocation Modal */}
+      {allocatingOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="allocate-item-title"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6">
+            <h3 id="allocate-item-title" className="text-lg font-semibold text-slate-900">
+              Assign unit to PO-{String(allocatingOrder._id).padStart(4, '0')}
+            </h3>
+            <p className="mt-1 text-sm text-slate-600">
+              {allocatingOrder.plant.name} · {allocatingOrder.rentalPeriod.startDate} to{' '}
+              {allocatingOrder.rentalPeriod.endDate}
+            </p>
+
+            <div className="mt-4 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
+              {loadingItems ? (
+                <div className="p-4 text-sm text-slate-500">Checking available units...</div>
+              ) : applicableItems.length === 0 ? (
+                <div className="p-4 text-sm text-slate-500">
+                  No additional unreserved units found for this model and date range.
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {applicableItems.map((item) => (
+                    <li
+                      key={item._id}
+                      className="flex items-center justify-between gap-4 px-4 py-3 text-sm"
+                    >
+                      <div>
+                        <div className="font-mono font-medium text-slate-900">
+                          {item.serialNumber}
+                        </div>
+                        <div className={`text-xs ${getConditionTextClass(item.equipmentCondition)}`}>
+                          {formatConditionLabel(item.equipmentCondition)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === allocatingOrder._id}
+                        onClick={() => void handleAssignItem(item)}
+                        className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        Assign
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAllocatingOrder(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

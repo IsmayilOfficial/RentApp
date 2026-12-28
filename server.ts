@@ -1,9 +1,17 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express, { Request, Response, NextFunction } from 'express';
 import {
+  createCatalogEntry,
+  createInventoryItem,
+  deleteCatalogEntry,
   findApplicablePlants,
   findAvailablePlants,
+  listCatalogEntries,
+  listInventoryItems,
+  updateCatalogEntry,
+  updateInventoryItem,
 } from './src/services/inventoryService.js';
 import {
   acceptPO,
@@ -13,28 +21,36 @@ import {
   fetchPurchaseOrder,
   findPendingPOs,
   findPreallocatedPOs,
+  listAllPurchaseOrders,
   preallocatePlantPO,
   rejectPendingPO,
   rejectPreAllocation,
 } from './src/services/salesService.js';
 import {
+  createMaintenancePlan,
+  createMaintenanceTask,
+  deleteMaintenanceTask,
+  getOverviewMetrics,
+  getYearlyMaintenanceCosts,
+  listMaintenancePlans,
+} from './src/services/maintenanceService.js';
+import {
   CreatePurchaseOrderInput,
+  EquipmentCondition,
   PlantNotFoundException,
+  TypeOfWork,
   ValidationError,
 } from './src/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const viewsDir = __dirname.endsWith(`${path.sep}dist`)
-  ? path.join(__dirname, '..', 'views')
-  : path.join(__dirname, 'views');
+const projectRoot = __dirname.endsWith(`${path.sep}dist`)
+  ? path.join(__dirname, '..')
+  : __dirname;
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
-
-app.set('view engine', 'ejs');
-app.set('views', viewsDir);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -45,107 +61,13 @@ function getBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
-function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getUTCFullYear();
-  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(now.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function readNestedField(body: Record<string, unknown>, dottedKey: string, root: string, prop: string): string {
-  if (typeof body[dottedKey] === 'string') return body[dottedKey] as string;
-  const nested = body[root];
-  if (nested && typeof nested === 'object' && prop in nested) {
-    const val = (nested as Record<string, unknown>)[prop];
-    return typeof val === 'string' ? val : String(val ?? '');
-  }
-  return '';
-}
-
 function isIsoDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-// Root route -> redirect to the dashboard catalog query form
-app.get('/', (_req: Request, res: Response) => {
-  res.redirect('/dashboard/catalog/form');
-});
-
-// DashboardController (/dashboard/*)
-app.get('/dashboard/catalog/form', (_req: Request, res: Response) => {
-  const today = getTodayIso();
-  res.render('dashboard/catalog/query-form', {
-    catalogQuery: {
-      name: '',
-      rentalPeriod: {
-        startDate: today,
-        endDate: today,
-      },
-    },
-    error: null,
-  });
-});
-
-app.post('/dashboard/catalog/query', (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const name = typeof body.name === 'string' ? body.name : '';
-  const startDate = readNestedField(body, 'rentalPeriod.startDate', 'rentalPeriod', 'startDate');
-  const endDate = readNestedField(body, 'rentalPeriod.endDate', 'rentalPeriod', 'endDate');
-
-  if (!isIsoDate(startDate) || !isIsoDate(endDate)) {
-    res.status(400).render('dashboard/catalog/query-form', {
-      catalogQuery: { name, rentalPeriod: { startDate, endDate } },
-      error: 'Please provide valid start and end dates (YYYY-MM-DD).',
-    });
-    return;
-  }
-
-  const plants = findAvailablePlants(name, { startDate, endDate }, getBaseUrl(req));
-  res.render('dashboard/catalog/query-result', {
-    plants,
-    po: { rentalPeriod: { startDate, endDate } },
-    message: null,
-    error: null,
-  });
-});
-
-app.post('/dashboard/orders', (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const plantIdRaw = readNestedField(body, 'plant.id', 'plant', 'id');
-  const startDate = readNestedField(body, 'rentalPeriod.startDate', 'rentalPeriod', 'startDate');
-  const endDate = readNestedField(body, 'rentalPeriod.endDate', 'rentalPeriod', 'endDate');
-  const plantId = Number(plantIdRaw);
-  const baseUrl = getBaseUrl(req);
-
-  const plants = isIsoDate(startDate) && isIsoDate(endDate)
-    ? findAvailablePlants('', { startDate, endDate }, baseUrl)
-    : [];
-
-  try {
-    const po = createPO(
-      {
-        plant: { _id: plantId },
-        rentalPeriod: { startDate, endDate },
-      },
-      baseUrl
-    );
-    res.status(201).render('dashboard/catalog/query-result', {
-      plants,
-      po: { rentalPeriod: { startDate, endDate } },
-      message: `Purchase order #${po._id} created (${po.status}) for ${po.plant.name} (${startDate} to ${endDate}).`,
-      error: null,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unable to create purchase order';
-    const status = err instanceof ValidationError ? err.statusCode : 400;
-    res.status(status).render('dashboard/catalog/query-result', {
-      plants,
-      po: { rentalPeriod: { startDate, endDate } },
-      message: null,
-      error: message,
-    });
-  }
+// Overview KPIs
+app.get('/api/overview', (req: Request, res: Response) => {
+  res.json(getOverviewMetrics(getBaseUrl(req)));
 });
 
 // SalesRestController (/api/sales/*)
@@ -179,7 +101,127 @@ app.get('/api/sales/findapplicableplants', (req: Request, res: Response) => {
   res.json(items);
 });
 
+// Catalog & Fleet CRUD (/api/catalog/*)
+app.get('/api/catalog/entries', (req: Request, res: Response) => {
+  res.json(listCatalogEntries(getBaseUrl(req)));
+});
+
+app.post('/api/catalog/entries', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const entry = createCatalogEntry(req.body ?? {}, getBaseUrl(req));
+    res.status(201).json(entry);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/catalog/entries/:id', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const entry = updateCatalogEntry(Number(req.params.id), req.body ?? {}, getBaseUrl(req));
+    res.json(entry);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/catalog/entries/:id', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    deleteCatalogEntry(Number(req.params.id));
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/catalog/items', (req: Request, res: Response) => {
+  res.json(listInventoryItems(getBaseUrl(req)));
+});
+
+app.post('/api/catalog/items', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const item = createInventoryItem(
+      req.body as {
+        plantEntry_Id?: number;
+        serialNumber?: string;
+        equipmentCondition?: EquipmentCondition;
+      },
+      getBaseUrl(req)
+    );
+    res.status(201).json(item);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/catalog/items/:id', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const item = updateInventoryItem(
+      Number(req.params.id),
+      req.body as {
+        plantEntry_Id?: number;
+        serialNumber?: string;
+        equipmentCondition?: EquipmentCondition;
+      },
+      getBaseUrl(req)
+    );
+    res.json(item);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Maintenance (/api/maintenance/*)
+app.get('/api/maintenance/plans', (_req: Request, res: Response) => {
+  res.json(listMaintenancePlans());
+});
+
+app.post('/api/maintenance/plans', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const plan = createMaintenancePlan(req.body ?? {});
+    res.status(201).json(plan);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/maintenance/tasks', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const task = createMaintenanceTask(
+      req.body as {
+        planId?: number;
+        plantId?: number;
+        yearOfAction?: number;
+        description?: string;
+        typeOfWork?: TypeOfWork;
+        startDate?: string;
+        endDate?: string;
+        price?: number;
+      }
+    );
+    res.status(201).json(task);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/maintenance/tasks/:id', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    deleteMaintenanceTask(Number(req.params.id));
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/maintenance/costs', (_req: Request, res: Response) => {
+  res.json(getYearlyMaintenanceCosts());
+});
+
 // PurchaseOrderRestController (/api/po/*)
+app.get('/api/po/orders', (req: Request, res: Response) => {
+  res.json(listAllPurchaseOrders(getBaseUrl(req)));
+});
+
 app.get('/api/po/pendingpos', (req: Request, res: Response) => {
   res.json(findPendingPOs(getBaseUrl(req)));
 });
@@ -272,7 +314,8 @@ app.post('/api/po/order/:po_id/allocateItem/:item_id', (req: Request, res: Respo
   }
 });
 
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+// JSON API error handler
+app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof PlantNotFoundException) {
     res.status(404).json({ error: err.message });
     return;
@@ -285,6 +328,31 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: message });
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`Rentit server listening on http://${HOST}:${PORT}`);
+async function startServer(): Promise<void> {
+  const clientDist = path.join(projectRoot, 'dist', 'client');
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(clientDist);
+
+  if (isProd) {
+    app.use(express.static(clientDist));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(clientDist, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      root: projectRoot,
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`Rentit server listening on http://${HOST}:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
 });

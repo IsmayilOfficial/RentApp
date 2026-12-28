@@ -2,6 +2,7 @@ import {
   EquipmentCondition,
   MaintenancePlan,
   MaintenanceTask,
+  POStatus,
   PlantInventoryEntry,
   PlantInventoryItem,
   PlantReservation,
@@ -9,8 +10,26 @@ import {
   TypeOfWork,
 } from '../types.js';
 
-// In-memory store seeded directly from /master/src/test/resources/plants-dataset.sql
-// Replaces H2 / PostgreSQL JPA repositories for the Node.js runtime.
+function dateOffsetIso(daysFromToday: number): string {
+  const now = new Date();
+  const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + daysFromToday));
+  const y = target.getUTCFullYear();
+  const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(target.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function calculateRentalDays(startDate: string, endDate: string): number {
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const start = Date.UTC(sy, (sm || 1) - 1, sd || 1);
+  const end = Date.UTC(ey, (em || 1) - 1, ed || 1);
+  const diff = Math.floor((end - start) / (24 * 60 * 60 * 1000));
+  return Math.max(1, diff + 1);
+}
+
+// In-memory store seeded with all 14 catalog plants from plants-dataset.sql
+// plus full physical stock items, maintenance plans/tasks, and sample POs.
 class InMemoryStore {
   entries: Map<number, PlantInventoryEntry> = new Map();
   items: Map<number, PlantInventoryItem> = new Map();
@@ -19,8 +38,12 @@ class InMemoryStore {
   maintenanceTasks: Map<number, MaintenanceTask> = new Map();
   purchaseOrders: Map<number, PurchaseOrder> = new Map();
 
-  private nextReservationId = 2;
-  private nextPurchaseOrderId = 1;
+  private nextEntryId = 15;
+  private nextItemId = 26;
+  private nextReservationId = 5;
+  private nextPlanId = 5;
+  private nextTaskId = 8;
+  private nextPurchaseOrderId = 5;
 
   constructor() {
     this.seed();
@@ -36,8 +59,8 @@ class InMemoryStore {
       { id: 6, name: 'Maxi excavator', description: '20 Tonne Large excavator', price: 450 },
       { id: 7, name: 'HS dumper', description: '1.5 Tonne Hi-Swivel Dumper', price: 150 },
       { id: 8, name: 'FT dumper', description: '2 Tonne Front Tip Dumper', price: 180 },
-      { id: 9, name: 'FT dumper', description: '2 Tonne Front Tip Dumper', price: 200 },
-      { id: 10, name: 'FT dumper', description: '2 Tonne Front Tip Dumper', price: 300 },
+      { id: 9, name: 'FT dumper', description: '2 Tonne Front Tip Dumper (HD)', price: 200 },
+      { id: 10, name: 'FT dumper', description: '2 Tonne Front Tip Dumper (Cab)', price: 300 },
       { id: 11, name: 'FT dumper', description: '3 Tonne Front Tip Dumper', price: 400 },
       { id: 12, name: 'Loader', description: 'Hewden Backhoe Loader', price: 200 },
       { id: 13, name: 'D-Truck', description: '15 Tonne Articulating Dump Truck', price: 250 },
@@ -47,25 +70,54 @@ class InMemoryStore {
       this.entries.set(entry.id, entry);
     }
 
+    // Stocked physical items covering all 14 catalog plants
     const items: PlantInventoryItem[] = [
       { id: 1, plantInfoId: 1, serialNumber: 'A01', equipmentCondition: EquipmentCondition.SERVICEABLE },
-      { id: 2, plantInfoId: 2, serialNumber: 'A02', equipmentCondition: EquipmentCondition.SERVICEABLE },
-      { id: 3, plantInfoId: 3, serialNumber: 'A03', equipmentCondition: EquipmentCondition.UNSERVICEABLEREPAIRABLE },
+      { id: 2, plantInfoId: 1, serialNumber: 'A02', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 3, plantInfoId: 2, serialNumber: 'A03', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 4, plantInfoId: 2, serialNumber: 'A04', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 5, plantInfoId: 3, serialNumber: 'B01', equipmentCondition: EquipmentCondition.UNSERVICEABLEREPAIRABLE },
+      { id: 6, plantInfoId: 3, serialNumber: 'B02', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 7, plantInfoId: 4, serialNumber: 'B03', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 8, plantInfoId: 4, serialNumber: 'B04', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 9, plantInfoId: 5, serialNumber: 'C01', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 10, plantInfoId: 5, serialNumber: 'C02', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 11, plantInfoId: 6, serialNumber: 'C03', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 12, plantInfoId: 7, serialNumber: 'D01', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 13, plantInfoId: 7, serialNumber: 'D02', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 14, plantInfoId: 8, serialNumber: 'D03', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 15, plantInfoId: 8, serialNumber: 'D04', equipmentCondition: EquipmentCondition.UNSERVICEABLEINCOMPLETE },
+      { id: 16, plantInfoId: 9, serialNumber: 'D05', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 17, plantInfoId: 10, serialNumber: 'D06', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 18, plantInfoId: 11, serialNumber: 'D07', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 19, plantInfoId: 11, serialNumber: 'D08', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 20, plantInfoId: 12, serialNumber: 'L01', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 21, plantInfoId: 12, serialNumber: 'L02', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 22, plantInfoId: 13, serialNumber: 'T01', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 23, plantInfoId: 13, serialNumber: 'T02', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 24, plantInfoId: 14, serialNumber: 'T03', equipmentCondition: EquipmentCondition.SERVICEABLE },
+      { id: 25, plantInfoId: 14, serialNumber: 'T04', equipmentCondition: EquipmentCondition.UNSERVICEABLECONDEMNED },
     ];
     for (const item of items) {
       this.items.set(item.id, item);
     }
 
     const reservations: PlantReservation[] = [
-      { id: 1, plantId: 1, schedule: { startDate: '2019-03-22', endDate: '2019-03-24' } },
+      { id: 1, plantId: 1, schedule: { startDate: dateOffsetIso(2), endDate: dateOffsetIso(5) } },
+      { id: 2, plantId: 9, schedule: { startDate: dateOffsetIso(4), endDate: dateOffsetIso(7) } },
+      { id: 3, plantId: 20, schedule: { startDate: dateOffsetIso(1), endDate: dateOffsetIso(6) } },
+      { id: 4, plantId: 22, schedule: { startDate: dateOffsetIso(10), endDate: dateOffsetIso(14) } },
     ];
     for (const res of reservations) {
       this.reservations.set(res.id, res);
     }
 
+    const currentYear = new Date().getUTCFullYear();
     const plans: MaintenancePlan[] = [
-      { id: 1, yearOfAction: 2018, plantId: 1 },
-      { id: 2, yearOfAction: 2017, plantId: 1 },
+      { id: 1, yearOfAction: currentYear - 1, plantId: 1 },
+      { id: 2, yearOfAction: currentYear, plantId: 5 },
+      { id: 3, yearOfAction: currentYear, plantId: 15 },
+      { id: 4, yearOfAction: currentYear - 2, plantId: 20 },
     ];
     for (const plan of plans) {
       this.maintenancePlans.set(plan.id, plan);
@@ -74,36 +126,136 @@ class InMemoryStore {
     const tasks: MaintenanceTask[] = [
       {
         id: 1,
-        description: 'cleaning',
+        description: 'Hydraulic flush and full cleaning',
         typeOfWork: TypeOfWork.PREVENTIVE,
-        schedule: { startDate: '2018-06-11', endDate: '2018-06-12' },
-        price: 100.0,
+        schedule: { startDate: `${currentYear - 1}-06-11`, endDate: `${currentYear - 1}-06-12` },
+        price: 180,
         planId: 1,
       },
       {
         id: 2,
-        description: 'engine change',
+        description: 'Engine mount replacement',
         typeOfWork: TypeOfWork.CORRECTIVE,
-        schedule: { startDate: '2018-06-15', endDate: '2018-06-22' },
-        price: 1000.0,
+        schedule: { startDate: `${currentYear - 1}-06-15`, endDate: `${currentYear - 1}-06-22` },
+        price: 1050,
         planId: 1,
       },
       {
         id: 3,
-        description: 'cleaning',
-        typeOfWork: TypeOfWork.PREVENTIVE,
-        schedule: { startDate: '2017-02-02', endDate: '2017-02-02' },
-        price: 60.0,
+        description: 'Boom cylinder seal rebuild',
+        typeOfWork: TypeOfWork.CORRECTIVE,
+        schedule: { startDate: dateOffsetIso(1), endDate: dateOffsetIso(5) },
+        price: 680,
         planId: 2,
+      },
+      {
+        id: 4,
+        description: 'Annual safety inspection and lubrication',
+        typeOfWork: TypeOfWork.PREVENTIVE,
+        schedule: { startDate: dateOffsetIso(-14), endDate: dateOffsetIso(-13) },
+        price: 220,
+        planId: 2,
+      },
+      {
+        id: 5,
+        description: 'Replace missing tipper lock pin',
+        typeOfWork: TypeOfWork.OPERATIVE,
+        schedule: { startDate: dateOffsetIso(2), endDate: dateOffsetIso(3) },
+        price: 140,
+        planId: 3,
+      },
+      {
+        id: 6,
+        description: 'Chassis pressure wash and filter service',
+        typeOfWork: TypeOfWork.PREVENTIVE,
+        schedule: { startDate: `${currentYear - 2}-04-02`, endDate: `${currentYear - 2}-04-03` },
+        price: 160,
+        planId: 4,
+      },
+      {
+        id: 7,
+        description: 'Rear axle differential overhaul',
+        typeOfWork: TypeOfWork.CORRECTIVE,
+        schedule: { startDate: `${currentYear - 2}-09-10`, endDate: `${currentYear - 2}-09-14` },
+        price: 890,
+        planId: 4,
       },
     ];
     for (const task of tasks) {
       this.maintenanceTasks.set(task.id, task);
     }
+
+    // Seed sample Purchase Orders covering every key workflow state
+    const po1Start = dateOffsetIso(2);
+    const po1End = dateOffsetIso(5);
+    const po2Start = dateOffsetIso(4);
+    const po2End = dateOffsetIso(7);
+    const po3Start = dateOffsetIso(1);
+    const po3End = dateOffsetIso(6);
+    const po4Start = dateOffsetIso(10);
+    const po4End = dateOffsetIso(14);
+
+    const purchaseOrders: PurchaseOrder[] = [
+      {
+        id: 1,
+        reservationIds: [1],
+        plantId: 1,
+        issueData: dateOffsetIso(-1),
+        total: calculateRentalDays(po1Start, po1End) * 150,
+        status: POStatus.PENDING,
+        period: { startDate: po1Start, endDate: po1End },
+      },
+      {
+        id: 2,
+        reservationIds: [2],
+        plantId: 5,
+        issueData: dateOffsetIso(-2),
+        total: calculateRentalDays(po2Start, po2End) * 400,
+        status: POStatus.PREALLOCATED,
+        period: { startDate: po2Start, endDate: po2End },
+      },
+      {
+        id: 3,
+        reservationIds: [3],
+        plantId: 12,
+        issueData: dateOffsetIso(-4),
+        total: calculateRentalDays(po3Start, po3End) * 200,
+        status: POStatus.OPEN,
+        period: { startDate: po3Start, endDate: po3End },
+      },
+      {
+        id: 4,
+        reservationIds: [],
+        plantId: 13,
+        issueData: dateOffsetIso(-6),
+        total: calculateRentalDays(po4Start, po4End) * 250,
+        status: POStatus.REJECTED,
+        period: { startDate: po4Start, endDate: po4End },
+      },
+    ];
+    for (const po of purchaseOrders) {
+      this.purchaseOrders.set(po.id, po);
+    }
+  }
+
+  allocateEntryId(): number {
+    return this.nextEntryId++;
+  }
+
+  allocateItemId(): number {
+    return this.nextItemId++;
   }
 
   allocateReservationId(): number {
     return this.nextReservationId++;
+  }
+
+  allocatePlanId(): number {
+    return this.nextPlanId++;
+  }
+
+  allocateTaskId(): number {
+    return this.nextTaskId++;
   }
 
   allocatePurchaseOrderId(): number {

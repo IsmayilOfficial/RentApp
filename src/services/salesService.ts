@@ -1,4 +1,4 @@
-import { store } from '../data/store.js';
+import { calculateRentalDays, store } from '../data/store.js';
 import {
   BusinessPeriod,
   CreatePurchaseOrderInput,
@@ -22,25 +22,43 @@ function isValidIsoDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-// Direct port of BusinessPeriodValidator.java
 export function validateBusinessPeriod(period?: Partial<BusinessPeriod>): BusinessPeriod {
   if (!period || !isValidIsoDate(period.startDate)) {
-    throw new ValidationError('invalid period: startDate cannot be null');
+    throw new ValidationError('Invalid period: start date is required');
   }
   if (!isValidIsoDate(period.endDate)) {
-    throw new ValidationError('invalid period: endDate cannot be null');
+    throw new ValidationError('Invalid period: end date is required');
   }
   if (period.startDate > period.endDate) {
-    throw new ValidationError('invalid period: startDate cannot be after endDate');
+    throw new ValidationError('Invalid period: start date cannot be after end date');
   }
   const today = todayIso();
   if (period.startDate < today) {
-    throw new ValidationError('invalid period: startDate cannot be in the past');
+    throw new ValidationError('Invalid period: start date cannot be in the past');
   }
   if (period.endDate < today) {
-    throw new ValidationError('invalid period: endDate cannot be in the past');
+    throw new ValidationError('Invalid period: end date cannot be in the past');
   }
   return { startDate: period.startDate, endDate: period.endDate };
+}
+
+function computePOPrice(po: PurchaseOrder): number {
+  const days = calculateRentalDays(po.period.startDate, po.period.endDate);
+  if (po.reservationIds.length > 0) {
+    let total = 0;
+    for (const resId of po.reservationIds) {
+      const res = store.reservations.get(resId);
+      if (!res) continue;
+      const item = store.items.get(res.plantId);
+      if (!item) continue;
+      const entry = store.entries.get(item.plantInfoId);
+      if (!entry) continue;
+      total += entry.price * days;
+    }
+    if (total > 0) return total;
+  }
+  const plant = store.entries.get(po.plantId);
+  return (plant?.price ?? 0) * days;
 }
 
 function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
@@ -49,6 +67,21 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     throw new ValidationError('plant not found', 404);
   }
 
+  const rentalDays = calculateRentalDays(po.period.startDate, po.period.endDate);
+  const allocatedItems = po.reservationIds
+    .map((resId) => {
+      const res = store.reservations.get(resId);
+      if (!res) return null;
+      const item = store.items.get(res.plantId);
+      if (!item) return null;
+      return {
+        id: item.id,
+        serialNumber: item.serialNumber,
+        equipmentCondition: item.equipmentCondition,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
   const links: Record<string, { href: string }> = {
     self: { href: `${baseUrl}/api/po/orders/${po.id}` },
   };
@@ -56,36 +89,30 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
   if (po.status === POStatus.PENDING) {
     links.accept = { href: `${baseUrl}/api/po/${po.id}/accept` };
     links.reject = { href: `${baseUrl}/api/po/${po.id}/reject` };
+    links.preallocate = { href: `${baseUrl}/api/po/order/${po.id}/preallocate` };
+  } else if (po.status === POStatus.PREALLOCATED) {
+    links.confirm = { href: `${baseUrl}/api/po/order/${po.id}/confirmpreallocate` };
+    links.reject = { href: `${baseUrl}/api/po/order/${po.id}/rejectpreallocate` };
   }
 
   return {
     _id: po.id,
     rentalPeriod: { ...po.period },
+    rentalDays,
+    dailyRate: plant.price,
+    issueData: po.issueData,
     plant: toEntryDTO(plant, baseUrl),
+    allocatedItems,
     status: po.status,
-    total: po.total,
+    total: po.total || computePOPrice(po),
     _links: links,
   };
-}
-
-function computePOPrice(po: PurchaseOrder): number {
-  let total = 0;
-  for (const resId of po.reservationIds) {
-    const res = store.reservations.get(resId);
-    if (!res) continue;
-    const item = store.items.get(res.plantId);
-    if (!item) continue;
-    const entry = store.entries.get(item.plantInfoId);
-    if (!entry) continue;
-    total += entry.price;
-  }
-  return total;
 }
 
 function checkPO(id: number, requiredStatus: POStatus | null, errorText: string): PurchaseOrder {
   const po = store.purchaseOrders.get(id);
   if (!po) {
-    throw new ValidationError('invalid purchase order', 404);
+    throw new ValidationError('Invalid purchase order', 404);
   }
   if (requiredStatus !== null && po.status !== requiredStatus) {
     throw new ValidationError(errorText, 400);
@@ -96,13 +123,16 @@ function checkPO(id: number, requiredStatus: POStatus | null, errorText: string)
 function allocatePlantToPO(po: PurchaseOrder): void {
   const plant = store.entries.get(po.plantId);
   if (!plant) {
-    throw new ValidationError('plant not found', 404);
+    throw new ValidationError('Plant not found', 404);
   }
 
-  const availableItems = findAvailableItems(plant.name, po.period);
+  // Prefer an exact catalog entry match first
+  const exactItems = findAvailableItems(plant.id, po.period);
+  const availableItems = exactItems.length > 0 ? exactItems : findAvailableItems(plant.name, po.period);
+
   if (availableItems.length === 0) {
     po.status = POStatus.REJECTED;
-    throw new ValidationError('no available items', 409);
+    throw new ValidationError('No available units for the selected dates', 409);
   }
 
   const reservation: PlantReservation = {
@@ -122,7 +152,7 @@ function rejectPO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     }
   }
   po.status = POStatus.REJECTED;
-  po.total = 0;
+  po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
   return toPurchaseOrderDTO(po, baseUrl);
 }
@@ -133,17 +163,23 @@ export function fetchPurchaseOrder(id: number, baseUrl = ''): PurchaseOrderDTO |
   return toPurchaseOrderDTO(po, baseUrl);
 }
 
+export function listAllPurchaseOrders(baseUrl = ''): PurchaseOrderDTO[] {
+  return Array.from(store.purchaseOrders.values())
+    .sort((a, b) => b.id - a.id)
+    .map((po) => toPurchaseOrderDTO(po, baseUrl));
+}
+
 export function createPO(input: CreatePurchaseOrderInput, baseUrl = ''): PurchaseOrderDTO {
   const period = validateBusinessPeriod(input.rentalPeriod);
   const plantId = input.plant?._id ?? input.plant?.id;
 
   if (!plantId || typeof plantId !== 'number' || Number.isNaN(plantId)) {
-    throw new ValidationError('invalid plant');
+    throw new ValidationError('Invalid plant selection');
   }
 
   const plant = store.entries.get(plantId);
   if (!plant) {
-    throw new ValidationError('plant not found', 404);
+    throw new ValidationError('Plant not found', 404);
   }
 
   const po: PurchaseOrder = {
@@ -166,25 +202,30 @@ export function createPO(input: CreatePurchaseOrderInput, baseUrl = ''): Purchas
 export function findPendingPOs(baseUrl = ''): PurchaseOrderDTO[] {
   return Array.from(store.purchaseOrders.values())
     .filter((po) => po.status === POStatus.PENDING)
+    .sort((a, b) => b.id - a.id)
     .map((po) => toPurchaseOrderDTO(po, baseUrl));
 }
 
 export function findPreallocatedPOs(baseUrl = ''): PurchaseOrderDTO[] {
   return Array.from(store.purchaseOrders.values())
     .filter((po) => po.status === POStatus.PREALLOCATED)
+    .sort((a, b) => b.id - a.id)
     .map((po) => toPurchaseOrderDTO(po, baseUrl));
 }
 
 export function preallocatePlantPO(id: number, baseUrl = ''): PurchaseOrderDTO {
-  const po = checkPO(id, POStatus.PENDING, "can't preallocate non-pending purchase order");
-  allocatePlantToPO(po);
+  const po = checkPO(id, POStatus.PENDING, "Can't preallocate non-pending purchase order");
+  if (po.reservationIds.length === 0) {
+    allocatePlantToPO(po);
+  }
   po.status = POStatus.PREALLOCATED;
+  po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
   return toPurchaseOrderDTO(po, baseUrl);
 }
 
 export function acceptPO(id: number, baseUrl = ''): PurchaseOrderDTO {
-  const po = checkPO(id, POStatus.PENDING, "can't accept non-pending purchase order");
+  const po = checkPO(id, POStatus.PENDING, "Can't accept non-pending purchase order");
   po.status = POStatus.OPEN;
   po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
@@ -217,7 +258,13 @@ export function directPlantAllocation(
   const po = checkPO(poId, POStatus.PENDING, "Can't allocate to non-pending purchase order");
   const item = store.items.get(itemId);
   if (!item) {
-    throw new ValidationError('Invalid Plant Inventory Item', 404);
+    throw new ValidationError('Invalid plant inventory item', 404);
+  }
+
+  // Replace any auto-assigned reservation with the staff-chosen item
+  while (po.reservationIds.length > 0) {
+    const oldResId = po.reservationIds.shift();
+    if (oldResId !== undefined) store.reservations.delete(oldResId);
   }
 
   const reservation: PlantReservation = {

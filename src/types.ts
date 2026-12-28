@@ -79,6 +79,9 @@ export interface PlantInventoryEntryDTO {
   name: string;
   description: string;
   price: number;
+  totalUnits?: number;
+  availableUnits?: number;
+  serviceableUnits?: number;
   _links: Record<string, HateoasLink>;
 }
 
@@ -90,16 +93,70 @@ export interface PlantInventoryItemDTO {
   serialNumber: string;
   equipmentCondition: EquipmentCondition;
   plantEntry_Id: number;
+  activeReservations?: number;
   _links: Record<string, HateoasLink>;
 }
 
 export interface PurchaseOrderDTO {
   _id: number;
   rentalPeriod: BusinessPeriod;
+  rentalDays: number;
+  dailyRate: number;
+  issueData: string;
   plant: PlantInventoryEntryDTO;
+  allocatedItems: {
+    id: number;
+    serialNumber: string;
+    equipmentCondition: EquipmentCondition;
+  }[];
   status: POStatus;
   total: number;
   _links: Record<string, HateoasLink>;
+}
+
+export interface MaintenanceTaskDTO {
+  id: number;
+  description: string;
+  typeOfWork: TypeOfWork;
+  schedule: BusinessPeriod;
+  price: number;
+  planId: number;
+}
+
+export interface MaintenancePlanDTO {
+  id: number;
+  yearOfAction: number;
+  plantId: number;
+  serialNumber: string;
+  plantName: string;
+  plantDescription: string;
+  equipmentCondition: EquipmentCondition;
+  tasks: MaintenanceTaskDTO[];
+  totalCost: number;
+}
+
+export interface YearlyMaintenanceCostDTO {
+  year: number;
+  preventiveCost: number;
+  correctiveCost: number;
+  operativeCost: number;
+  totalCost: number;
+}
+
+export interface OverviewDTO {
+  fleetTotal: number;
+  serviceableCount: number;
+  repairableCount: number;
+  catalogEntryCount: number;
+  pendingPOCount: number;
+  preallocatedPOCount: number;
+  openPOCount: number;
+  rejectedPOCount: number;
+  openRevenue: number;
+  maintenanceCostTotal: number;
+  recentOrders: PurchaseOrderDTO[];
+  needsAttentionItems: PlantInventoryItemDTO[];
+  yearlyCosts: YearlyMaintenanceCostDTO[];
 }
 
 export interface CreatePurchaseOrderInput {
