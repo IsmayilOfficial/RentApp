@@ -191,6 +191,16 @@ export interface ScheduleUnitRowDTO {
   events: ScheduleEventDTO[];
 }
 
+export interface MonthlyRevenuePointDTO {
+  monthKey: string; // YYYY-MM
+  label: string;
+  settledRevenue: number;
+  committedRevenue: number;
+  pendingRevenue: number;
+  totalRevenue: number;
+  orderCount: number;
+}
+
 export interface OverviewDTO {
   fleetTotal: number;
   serviceableCount: number;
@@ -207,6 +217,7 @@ export interface OverviewDTO {
   recentOrders: PurchaseOrderDTO[];
   needsAttentionItems: PlantInventoryItemDTO[];
   yearlyCosts: YearlyMaintenanceCostDTO[];
+  monthlyRevenue: MonthlyRevenuePointDTO[];
 }
 
 export interface CreatePurchaseOrderInput {

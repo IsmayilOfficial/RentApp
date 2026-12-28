@@ -4,8 +4,10 @@ import {
   MaintenancePlan,
   MaintenancePlanDTO,
   MaintenanceTask,
+  MonthlyRevenuePointDTO,
   OverviewDTO,
   POStatus,
+  PurchaseOrderDTO,
   ScheduleEventDTO,
   ScheduleUnitRowDTO,
   TypeOfWork,
@@ -228,10 +230,70 @@ export function getFleetSchedule(): ScheduleUnitRowDTO[] {
     });
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function getMonthlyRevenueSeries(orders: PurchaseOrderDTO[]): MonthlyRevenuePointDTO[] {
+  const now = new Date();
+  const baseYear = now.getUTCFullYear();
+  const baseMonth = now.getUTCMonth();
+
+  const buckets = new Map<string, MonthlyRevenuePointDTO>();
+
+  // Continuous 7-month window: trailing 5 months + current month + next month
+  for (let offset = -5; offset <= 1; offset++) {
+    const dt = new Date(Date.UTC(baseYear, baseMonth + offset, 1));
+    const y = dt.getUTCFullYear();
+    const m = dt.getUTCMonth();
+    const monthKey = `${y}-${String(m + 1).padStart(2, '0')}`;
+    buckets.set(monthKey, {
+      monthKey,
+      label: `${SHORT_MONTHS[m]} ${String(y).slice(2)}`,
+      settledRevenue: 0,
+      committedRevenue: 0,
+      pendingRevenue: 0,
+      totalRevenue: 0,
+      orderCount: 0,
+    });
+  }
+
+  for (const po of orders) {
+    if (po.status === POStatus.REJECTED) continue;
+    const monthKey = po.rentalPeriod.startDate.slice(0, 7);
+    let bucket = buckets.get(monthKey);
+    if (!bucket) {
+      const [yStr, mStr] = monthKey.split('-');
+      const mIdx = Math.max(0, Math.min(11, Number(mStr) - 1));
+      bucket = {
+        monthKey,
+        label: `${SHORT_MONTHS[mIdx]} ${yStr.slice(2)}`,
+        settledRevenue: 0,
+        committedRevenue: 0,
+        pendingRevenue: 0,
+        totalRevenue: 0,
+        orderCount: 0,
+      };
+      buckets.set(monthKey, bucket);
+    }
+
+    bucket.orderCount += 1;
+    if (po.status === POStatus.CLOSED) {
+      bucket.settledRevenue += po.total;
+    } else if (po.status === POStatus.OPEN || po.status === POStatus.PREALLOCATED) {
+      bucket.committedRevenue += po.total;
+    } else if (po.status === POStatus.PENDING) {
+      bucket.pendingRevenue += po.total;
+    }
+    bucket.totalRevenue = bucket.settledRevenue + bucket.committedRevenue + bucket.pendingRevenue;
+  }
+
+  return Array.from(buckets.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+}
+
 export function getOverviewMetrics(baseUrl = ''): OverviewDTO {
   const items = listInventoryItems(baseUrl);
   const orders = listAllPurchaseOrders(baseUrl);
   const yearlyCosts = getYearlyMaintenanceCosts();
+  const monthlyRevenue = getMonthlyRevenueSeries(orders);
 
   const serviceableCount = items.filter(
     (i) => i.equipmentCondition === EquipmentCondition.SERVICEABLE
@@ -266,5 +328,6 @@ export function getOverviewMetrics(baseUrl = ''): OverviewDTO {
     recentOrders: orders.slice(0, 6),
     needsAttentionItems,
     yearlyCosts,
+    monthlyRevenue,
   };
 }

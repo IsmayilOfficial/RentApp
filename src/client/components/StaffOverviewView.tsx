@@ -7,6 +7,7 @@ import {
   getConditionTextClass,
   getStatusTextClass,
 } from '../utils';
+import { FinancialMetricsChart } from './FinancialMetricsChart';
 
 interface StaffOverviewViewProps {
   overview: OverviewDTO | null;
@@ -23,6 +24,7 @@ export function StaffOverviewView({ overview, loading, onNavigate }: StaffOvervi
             <div key={n} className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white" />
           ))}
         </div>
+        <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
         <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
       </div>
     );
@@ -94,6 +96,9 @@ export function StaffOverviewView({ overview, loading, onNavigate }: StaffOvervi
           </p>
         </div>
       </div>
+
+      {/* Monthly Rental Revenue Analytics */}
+      <FinancialMetricsChart data={overview.monthlyRevenue} />
 
       {/* Main Split */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

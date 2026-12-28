@@ -40,10 +40,10 @@ class InMemoryStore {
 
   private nextEntryId = 15;
   private nextItemId = 26;
-  private nextReservationId = 6;
+  private nextReservationId = 14;
   private nextPlanId = 5;
   private nextTaskId = 8;
-  private nextPurchaseOrderId = 6;
+  private nextPurchaseOrderId = 14;
 
   constructor() {
     this.seed();
@@ -108,6 +108,15 @@ class InMemoryStore {
       { id: 3, plantId: 20, schedule: { startDate: dateOffsetIso(0), endDate: dateOffsetIso(5) } },
       { id: 4, plantId: 22, schedule: { startDate: dateOffsetIso(10), endDate: dateOffsetIso(14) } },
       { id: 5, plantId: 12, schedule: { startDate: dateOffsetIso(-6), endDate: dateOffsetIso(-2) }, completed: true },
+      // Historical completed reservations across prior months
+      { id: 6, plantId: 3, schedule: { startDate: dateOffsetIso(-155), endDate: dateOffsetIso(-148) }, completed: true },
+      { id: 7, plantId: 18, schedule: { startDate: dateOffsetIso(-142), endDate: dateOffsetIso(-137) }, completed: true },
+      { id: 8, plantId: 10, schedule: { startDate: dateOffsetIso(-122), endDate: dateOffsetIso(-115) }, completed: true },
+      { id: 9, plantId: 24, schedule: { startDate: dateOffsetIso(-96), endDate: dateOffsetIso(-88) }, completed: true },
+      { id: 10, plantId: 7, schedule: { startDate: dateOffsetIso(-68), endDate: dateOffsetIso(-60) }, completed: true },
+      { id: 11, plantId: 11, schedule: { startDate: dateOffsetIso(-56), endDate: dateOffsetIso(-50) }, completed: true },
+      { id: 12, plantId: 17, schedule: { startDate: dateOffsetIso(-38), endDate: dateOffsetIso(-31) }, completed: true },
+      { id: 13, plantId: 21, schedule: { startDate: dateOffsetIso(-27), endDate: dateOffsetIso(-21) }, completed: true },
     ];
     for (const res of reservations) {
       this.reservations.set(res.id, res);
@@ -197,6 +206,38 @@ class InMemoryStore {
     const po5Start = dateOffsetIso(-6);
     const po5End = dateOffsetIso(-2);
 
+    const makeClosedOrder = (
+      id: number,
+      resId: number,
+      plantId: number,
+      dailyRate: number,
+      startOffset: number,
+      endOffset: number,
+      companyName: string,
+      contactName: string,
+      siteAddress: string
+    ): PurchaseOrder => {
+      const startDate = dateOffsetIso(startOffset);
+      const endDate = dateOffsetIso(endOffset);
+      return {
+        id,
+        reservationIds: [resId],
+        plantId,
+        issueData: dateOffsetIso(startOffset - 2),
+        total: calculateRentalDays(startDate, endDate) * dailyRate,
+        status: POStatus.CLOSED,
+        period: { startDate, endDate },
+        returnedAt: endDate,
+        returnCondition: EquipmentCondition.SERVICEABLE,
+        inspectionNotes: 'Returned in serviceable condition.',
+        customer: {
+          companyName,
+          contactName,
+          siteAddress,
+        },
+      };
+    };
+
     const purchaseOrders: PurchaseOrder[] = [
       {
         id: 1,
@@ -284,6 +325,14 @@ class InMemoryStore {
           reference: 'TIP-204',
         },
       },
+      makeClosedOrder(6, 6, 2, 200, -155, -148, 'Viru Excavation OÜ', 'Andres Kukk', 'Rakvere tee 12, Rakvere'),
+      makeClosedOrder(7, 7, 11, 400, -142, -137, 'NordBuild OÜ', 'Kalle Tamm', 'Narva mnt 44, Tartu'),
+      makeClosedOrder(8, 8, 5, 400, -122, -115, 'Baltic Roadway Group', 'Liisa Saar', 'Ringtee 19, Tartu'),
+      makeClosedOrder(9, 9, 14, 300, -96, -88, 'Harju Earthworks AS', 'Marten Kask', 'Paldiski mnt 112, Tallinn'),
+      makeClosedOrder(10, 10, 4, 300, -68, -60, 'Tartu Infra Partners', 'Laura Mägi', 'Riia 82, Tartu'),
+      makeClosedOrder(11, 11, 6, 450, -56, -50, 'Pärnu Civil Contractors', 'Rasmus Sepp', 'Tallinna mnt 71, Pärnu'),
+      makeClosedOrder(12, 12, 10, 300, -38, -31, 'NordBuild OÜ', 'Kalle Tamm', 'Narva mnt 44, Tartu'),
+      makeClosedOrder(13, 13, 12, 200, -27, -21, 'Viru Excavation OÜ', 'Andres Kukk', 'Rakvere tee 12, Rakvere'),
     ];
     for (const po of purchaseOrders) {
       this.purchaseOrders.set(po.id, po);
