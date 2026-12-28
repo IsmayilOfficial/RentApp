@@ -1,5 +1,6 @@
 import type {
   CustomerDetails,
+  CustomerNotification,
   EquipmentCondition,
   MaintenancePlanDTO,
   MaintenanceTask,
@@ -167,4 +168,15 @@ export const api = {
 
   deleteMaintenanceTask: (id: number) =>
     requestJson<void>(`/api/maintenance/tasks/${id}`, { method: 'DELETE' }),
+
+  listNotifications: () => requestJson<CustomerNotification[]>('/api/notifications'),
+
+  markNotificationRead: (id: number) =>
+    requestJson<CustomerNotification>(`/api/notifications/${id}/read`, { method: 'PATCH' }),
+
+  markAllNotificationsRead: () =>
+    requestJson<{ updatedCount: number; notifications: CustomerNotification[] }>(
+      '/api/notifications/read-all',
+      { method: 'POST' }
+    ),
 };

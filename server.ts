@@ -38,6 +38,11 @@ import {
   listMaintenancePlans,
 } from './src/services/maintenanceService.js';
 import {
+  listCustomerNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from './src/services/notificationService.js';
+import {
   CreatePurchaseOrderInput,
   EquipmentCondition,
   PlantNotFoundException,
@@ -350,6 +355,24 @@ app.post('/api/po/order/:id/close', (req: Request, res: Response, next: NextFunc
   } catch (err) {
     next(err);
   }
+});
+
+// Customer Notification Alerts (/api/notifications)
+app.get('/api/notifications', (_req: Request, res: Response) => {
+  res.json(listCustomerNotifications());
+});
+
+app.patch('/api/notifications/:id/read', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updated = markNotificationRead(Number(req.params.id));
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/notifications/read-all', (_req: Request, res: Response) => {
+  res.json(markAllNotificationsRead());
 });
 
 // JSON API error handler

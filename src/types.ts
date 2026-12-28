@@ -220,6 +220,26 @@ export interface OverviewDTO {
   monthlyRevenue: MonthlyRevenuePointDTO[];
 }
 
+export type NotificationEventType = 'ACCEPTED' | 'PREALLOCATED' | 'CLOSED';
+
+export interface CustomerNotification {
+  id: number;
+  poId: number;
+  eventType: NotificationEventType;
+  title: string;
+  message: string;
+  emailSubject: string;
+  emailBody: string;
+  recipientEmail: string | null;
+  companyName: string;
+  contactName: string;
+  plantName: string;
+  serialNumbers: string[];
+  total: number;
+  createdAt: string;
+  read: boolean;
+}
+
 export interface CreatePurchaseOrderInput {
   rentalPeriod?: Partial<BusinessPeriod>;
   plant?: {

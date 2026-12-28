@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   CalendarRange,
   ClipboardList,
   LayoutDashboard,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import type {
+  CustomerNotification,
   MaintenancePlanDTO,
   OverviewDTO,
   PlantInventoryEntryDTO,
@@ -22,6 +24,7 @@ import type {
 } from '../types';
 import { CustomerRentView } from './components/CustomerRentView';
 import { CustomerOrdersView } from './components/CustomerOrdersView';
+import { CustomerNotificationsView } from './components/CustomerNotificationsView';
 import { StaffOverviewView } from './components/StaffOverviewView';
 import { StaffOrdersView } from './components/StaffOrdersView';
 import { StaffScheduleView } from './components/StaffScheduleView';
@@ -29,7 +32,7 @@ import { StaffCatalogView } from './components/StaffCatalogView';
 import { StaffMaintenanceView } from './components/StaffMaintenanceView';
 
 type RoleMode = 'customer' | 'staff';
-type CustomerTab = 'rent' | 'my-orders';
+type CustomerTab = 'rent' | 'my-orders' | 'alerts';
 type StaffTab = 'overview' | 'orders' | 'schedule' | 'catalog' | 'maintenance';
 
 export default function App() {
@@ -45,6 +48,8 @@ export default function App() {
   const [costs, setCosts] = useState<YearlyMaintenanceCostDTO[]>([]);
   const [scheduleRows, setScheduleRows] = useState<ScheduleUnitRowDTO[]>([]);
   const [overview, setOverview] = useState<OverviewDTO | null>(null);
+  const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
+  const [dismissedAlertId, setDismissedAlertId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -58,6 +63,7 @@ export default function App() {
         costsData,
         scheduleData,
         overviewData,
+        notificationsData,
       ] = await Promise.all([
         api.listOrders(),
         api.listCatalogEntries(),
@@ -66,6 +72,7 @@ export default function App() {
         api.getYearlyMaintenanceCosts(),
         api.getSchedule(),
         api.getOverview(),
+        api.listNotifications(),
       ]);
       setOrders(ordersData);
       setEntries(entriesData);
@@ -74,6 +81,7 @@ export default function App() {
       setCosts(costsData);
       setScheduleRows(scheduleData);
       setOverview(overviewData);
+      setNotifications(notificationsData);
     } catch (err) {
       console.error('Failed to refresh dashboard data:', err);
     } finally {
@@ -99,6 +107,20 @@ export default function App() {
     void refreshAll();
   }
 
+  async function handleDismissLatestAlert(id: number, markRead: boolean) {
+    setDismissedAlertId(id);
+    if (markRead) {
+      try {
+        await api.markNotificationRead(id);
+        await refreshAll();
+      } catch (err) {
+        console.error('Failed to mark alert read:', err);
+      }
+    }
+  }
+
+  const unreadNotifications = notifications.filter((item) => !item.read);
+  const latestUnreadAlert = unreadNotifications[0] ?? null;
   const pendingBadgeCount = orders.filter(
     (po) => po.status === 'PENDING' || po.status === 'PREALLOCATED'
   ).length;
@@ -107,7 +129,9 @@ export default function App() {
     role === 'customer'
       ? customerTab === 'rent'
         ? 'Customer / Rent equipment'
-        : 'Customer / My orders'
+        : customerTab === 'my-orders'
+          ? 'Customer / My orders'
+          : 'Customer / Alerts'
       : staffTab === 'overview'
         ? 'Staff / Overview'
         : staffTab === 'orders'
@@ -198,6 +222,28 @@ export default function App() {
                 <span>My orders</span>
               </span>
               <span className="font-mono text-xs tabular-nums opacity-75">{orders.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomerTab('alerts');
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                customerTab === 'alerts'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Bell className="h-4 w-4 shrink-0" />
+                <span>Alerts</span>
+              </span>
+              {unreadNotifications.length > 0 && (
+                <span className="font-mono text-xs tabular-nums opacity-85">
+                  {unreadNotifications.length}
+                </span>
+              )}
             </button>
           </>
         ) : (
@@ -360,6 +406,44 @@ export default function App() {
             </div>
           )}
 
+          {role === 'customer' &&
+            customerTab !== 'alerts' &&
+            latestUnreadAlert &&
+            dismissedAlertId !== latestUnreadAlert.id && (
+              <div className="no-print mb-6 flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm sm:flex-row sm:items-center">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <Bell className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900">
+                      {latestUnreadAlert.title}
+                      {unreadNotifications.length > 1 && (
+                        <span className="ml-2 font-mono text-xs font-normal tabular-nums text-amber-800">
+                          +{unreadNotifications.length - 1} more unread
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-600">{latestUnreadAlert.message}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 self-end sm:self-center sm:shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCustomerTab('alerts')}
+                    className="whitespace-nowrap shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                  >
+                    View alerts
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDismissLatestAlert(latestUnreadAlert.id, true)}
+                    className="whitespace-nowrap shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-amber-50"
+                  >
+                    Mark read
+                  </button>
+                </div>
+              </div>
+            )}
+
           {role === 'customer' && customerTab === 'rent' && (
             <CustomerRentView onOrderCreated={handleOrderCreated} />
           )}
@@ -370,6 +454,16 @@ export default function App() {
               loading={loading}
               onRefresh={refreshAll}
               onGoToRent={() => setCustomerTab('rent')}
+            />
+          )}
+
+          {role === 'customer' && customerTab === 'alerts' && (
+            <CustomerNotificationsView
+              notifications={notifications}
+              orders={orders}
+              loading={loading}
+              onRefresh={refreshAll}
+              onGoToOrders={() => setCustomerTab('my-orders')}
             />
           )}
 

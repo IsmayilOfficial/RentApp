@@ -11,6 +11,7 @@ import {
   ValidationError,
 } from '../types.js';
 import { findAvailableItems, isReservedDuring, toEntryDTO } from './inventoryService.js';
+import { emitOrderStatusNotification } from './notificationService.js';
 
 function todayIso(): string {
   const now = new Date();
@@ -244,6 +245,7 @@ export function preallocatePlantPO(id: number, baseUrl = ''): PurchaseOrderDTO {
   po.status = POStatus.PREALLOCATED;
   po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
+  emitOrderStatusNotification(po, 'PREALLOCATED');
   return toPurchaseOrderDTO(po, baseUrl);
 }
 
@@ -252,6 +254,7 @@ export function acceptPO(id: number, baseUrl = ''): PurchaseOrderDTO {
   po.status = POStatus.OPEN;
   po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
+  emitOrderStatusNotification(po, 'ACCEPTED');
   return toPurchaseOrderDTO(po, baseUrl);
 }
 
@@ -265,6 +268,7 @@ export function confirmPreAllocation(id: number, baseUrl = ''): PurchaseOrderDTO
   po.status = POStatus.OPEN;
   po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
+  emitOrderStatusNotification(po, 'ACCEPTED');
   return toPurchaseOrderDTO(po, baseUrl);
 }
 
@@ -408,6 +412,7 @@ export function closePurchaseOrder(
   po.inspectionNotes = inspectionNotes;
   po.total = computePOPrice(po);
   store.purchaseOrders.set(po.id, po);
+  emitOrderStatusNotification(po, 'CLOSED');
 
   return toPurchaseOrderDTO(po, baseUrl);
 }
