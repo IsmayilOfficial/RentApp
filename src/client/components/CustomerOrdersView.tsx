@@ -61,7 +61,7 @@ export function CustomerOrdersView({
   function handleExportCsv() {
     downloadCsv(
       'customer-purchase-orders.csv',
-      ['Order', 'Company', 'Site Address', 'Equipment', 'Serials', 'Start Date', 'End Date', 'Days', 'Daily Rate', 'Total EUR', 'Status'],
+      ['Order', 'Company', 'Site Address', 'Equipment', 'Serials', 'Start Date', 'End Date', 'Days', 'Daily Rate', 'Damage Fees EUR', 'Total EUR', 'Status'],
       filtered.map((po) => [
         `PO-${String(po._id).padStart(4, '0')}`,
         po.customer.companyName,
@@ -72,6 +72,7 @@ export function CustomerOrdersView({
         po.rentalPeriod.endDate,
         po.rentalDays,
         po.dailyRate,
+        po.damageFeeTotal,
         po.total,
         po.status,
       ])
@@ -210,7 +211,12 @@ export function CustomerOrdersView({
                         : 'Unassigned'}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-sm font-medium tabular-nums text-slate-900">
-                      {formatCurrency(po.total)}
+                      <div>{formatCurrency(po.total)}</div>
+                      {po.damageFeeTotal > 0 && (
+                        <div className="text-[11px] font-normal text-amber-700">
+                          incl. {formatCurrency(po.damageFeeTotal)} fees
+                        </div>
+                      )}
                     </td>
                     <td className={`whitespace-nowrap px-4 py-3 text-xs font-medium ${getStatusTextClass(po.status)}`}>
                       {formatStatusLabel(po.status)}

@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Menu,
   Package,
+  RotateCcw,
   Search,
   ShoppingBag,
   Wrench,
@@ -20,6 +21,7 @@ import type {
   PlantInventoryItemDTO,
   PurchaseOrderDTO,
   ScheduleUnitRowDTO,
+  StoreSnapshot,
   YearlyMaintenanceCostDTO,
 } from '../types';
 import { CustomerRentView } from './components/CustomerRentView';
@@ -34,6 +36,8 @@ import { StaffMaintenanceView } from './components/StaffMaintenanceView';
 type RoleMode = 'customer' | 'staff';
 type CustomerTab = 'rent' | 'my-orders' | 'alerts';
 type StaffTab = 'overview' | 'orders' | 'schedule' | 'catalog' | 'maintenance';
+
+const STORAGE_KEY = 'rentit_store_snapshot_v1';
 
 export default function App() {
   const [role, setRole] = useState<RoleMode>('customer');
@@ -52,8 +56,18 @@ export default function App() {
   const [dismissedAlertId, setDismissedAlertId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
-  const refreshAll = useCallback(async () => {
+  const saveSnapshotToStorage = useCallback((snapshot: StoreSnapshot) => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (err) {
+      console.warn('Unable to persist Rentit snapshot to localStorage:', err);
+    }
+  }, []);
+
+  const refreshAll = useCallback(async (persistSnapshot = true) => {
     try {
       const [
         ordersData,
@@ -82,16 +96,62 @@ export default function App() {
       setScheduleRows(scheduleData);
       setOverview(overviewData);
       setNotifications(notificationsData);
+
+      if (persistSnapshot) {
+        try {
+          const snapshot = await api.getSnapshot();
+          saveSnapshotToStorage(snapshot);
+        } catch (err) {
+          console.warn('Unable to read snapshot for local persistence:', err);
+        }
+      }
     } catch (err) {
       console.error('Failed to refresh dashboard data:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [saveSnapshotToStorage]);
 
   useEffect(() => {
-    void refreshAll();
+    let active = true;
+    async function hydrateAndLoad() {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as StoreSnapshot;
+          if (parsed && Array.isArray(parsed.purchaseOrders) && Array.isArray(parsed.items)) {
+            await api.restoreSnapshot(parsed);
+          }
+        }
+      } catch (err) {
+        console.warn('Skipping invalid local snapshot and using seed data:', err);
+        window.localStorage.removeItem(STORAGE_KEY);
+      }
+      if (active) {
+        await refreshAll(true);
+      }
+    }
+    void hydrateAndLoad();
+    return () => {
+      active = false;
+    };
   }, [refreshAll]);
+
+  async function handleResetSampleData() {
+    setResetting(true);
+    try {
+      const freshSnapshot = await api.resetSampleData();
+      saveSnapshotToStorage(freshSnapshot);
+      setDismissedAlertId(null);
+      setConfirmingReset(false);
+      await refreshAll(false);
+      setBanner('Sample fleet, orders, maintenance plans, and alerts restored.');
+    } catch (err) {
+      console.error('Failed to reset sample data:', err);
+    } finally {
+      setResetting(false);
+    }
+  }
 
   function handleSwitchRole(nextRole: RoleMode) {
     setRole(nextRole);
@@ -334,13 +394,50 @@ export default function App() {
         )}
       </nav>
 
-      <div className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500">
-        <div className="font-medium text-slate-700">
-          {role === 'customer' ? 'Customer workspace' : 'Staff operations'}
+      <div className="space-y-3 border-t border-slate-200 px-5 py-4 text-xs text-slate-500">
+        <div>
+          <div className="font-medium text-slate-700">
+            {role === 'customer' ? 'Customer workspace' : 'Staff operations'}
+          </div>
+          <div className="mt-0.5 font-mono tabular-nums">
+            {entries.length} models · {items.length} units
+          </div>
         </div>
-        <div className="mt-0.5 font-mono tabular-nums">
-          {entries.length} models · {items.length} units
-        </div>
+
+        {!confirmingReset ? (
+          <button
+            type="button"
+            onClick={() => setConfirmingReset(true)}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset sample data</span>
+          </button>
+        ) : (
+          <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+            <p className="text-[11px] leading-snug text-amber-900">
+              Restore default fleet, orders, and maintenance records?
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => void handleResetSampleData()}
+                className="flex-1 rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {resetting ? 'Resetting...' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setConfirmingReset(false)}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

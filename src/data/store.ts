@@ -8,6 +8,8 @@ import {
   PlantInventoryItem,
   PlantReservation,
   PurchaseOrder,
+  ReturnChecklistItem,
+  StoreSnapshot,
   TypeOfWork,
 } from '../types.js';
 
@@ -313,12 +315,32 @@ class InMemoryStore {
         reservationIds: [5],
         plantId: 7,
         issueData: dateOffsetIso(-7),
+        baseRentalTotal: calculateRentalDays(po5Start, po5End) * 150,
+        damageFeeTotal: 0,
         total: calculateRentalDays(po5Start, po5End) * 150,
         status: POStatus.CLOSED,
         period: { startDate: po5Start, endDate: po5End },
         returnedAt: dateOffsetIso(-2),
         returnCondition: EquipmentCondition.SERVICEABLE,
         inspectionNotes: 'Returned clean with full fuel and intact swivel hydraulic lines.',
+        returnInspection: {
+          returnedAt: dateOffsetIso(-2),
+          condition: EquipmentCondition.SERVICEABLE,
+          fuelLevelPct: 100,
+          engineHours: 412,
+          damageFeeTotal: 0,
+          inspectorName: 'Toomas Kask',
+          notes: 'Returned clean with full fuel and intact swivel hydraulic lines.',
+          checklist: [
+            { id: 'hydraulics', label: 'Hydraulic lines & cylinders', status: 'PASS', fee: 0 },
+            { id: 'engine', label: 'Engine oil, coolant & filters', status: 'PASS', fee: 0 },
+            { id: 'undercarriage', label: 'Tracks, tyres & undercarriage', status: 'PASS', fee: 0 },
+            { id: 'cab', label: 'Cab, glass, mirrors & safety lights', status: 'PASS', fee: 0 },
+            { id: 'fuel', label: 'Fuel tank topped up', status: 'PASS', fee: 0 },
+            { id: 'cleaning', label: 'Exterior wash & bucket/body cleaning', status: 'PASS', fee: 0 },
+            { id: 'attachments', label: 'Attachments, pins & quick-coupler locks', status: 'PASS', fee: 0 },
+          ] as ReturnChecklistItem[],
+        },
         customer: {
           companyName: 'Tartu Infra Partners',
           contactName: 'Laura Mägi',
@@ -470,6 +492,83 @@ class InMemoryStore {
 
   allocateNotificationId(): number {
     return this.nextNotificationId++;
+  }
+
+  exportSnapshot(): StoreSnapshot {
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      entries: Array.from(this.entries.values()),
+      items: Array.from(this.items.values()),
+      reservations: Array.from(this.reservations.values()),
+      maintenancePlans: Array.from(this.maintenancePlans.values()),
+      maintenanceTasks: Array.from(this.maintenanceTasks.values()),
+      purchaseOrders: Array.from(this.purchaseOrders.values()),
+      notifications: Array.from(this.notifications.values()),
+      counters: {
+        nextEntryId: this.nextEntryId,
+        nextItemId: this.nextItemId,
+        nextReservationId: this.nextReservationId,
+        nextPlanId: this.nextPlanId,
+        nextTaskId: this.nextTaskId,
+        nextPurchaseOrderId: this.nextPurchaseOrderId,
+        nextNotificationId: this.nextNotificationId,
+      },
+    };
+  }
+
+  importSnapshot(snapshot: StoreSnapshot): void {
+    this.entries = new Map(snapshot.entries.map((entry) => [entry.id, entry]));
+    this.items = new Map(snapshot.items.map((item) => [item.id, item]));
+    this.reservations = new Map(snapshot.reservations.map((res) => [res.id, res]));
+    this.maintenancePlans = new Map(snapshot.maintenancePlans.map((plan) => [plan.id, plan]));
+    this.maintenanceTasks = new Map(snapshot.maintenanceTasks.map((task) => [task.id, task]));
+    this.purchaseOrders = new Map(snapshot.purchaseOrders.map((po) => [po.id, po]));
+    this.notifications = new Map(snapshot.notifications.map((note) => [note.id, note]));
+
+    const maxId = (keys: Iterable<number>, floor: number) => {
+      let max = floor - 1;
+      for (const k of keys) {
+        if (typeof k === 'number' && k > max) max = k;
+      }
+      return max + 1;
+    };
+
+    const c = snapshot.counters;
+    this.nextEntryId = Math.max(c?.nextEntryId ?? 1, maxId(this.entries.keys(), 1));
+    this.nextItemId = Math.max(c?.nextItemId ?? 1, maxId(this.items.keys(), 1));
+    this.nextReservationId = Math.max(c?.nextReservationId ?? 1, maxId(this.reservations.keys(), 1));
+    this.nextPlanId = Math.max(c?.nextPlanId ?? 1, maxId(this.maintenancePlans.keys(), 1));
+    this.nextTaskId = Math.max(c?.nextTaskId ?? 1, maxId(this.maintenanceTasks.keys(), 1));
+    this.nextPurchaseOrderId = Math.max(
+      c?.nextPurchaseOrderId ?? 1,
+      maxId(this.purchaseOrders.keys(), 1)
+    );
+    this.nextNotificationId = Math.max(
+      c?.nextNotificationId ?? 1,
+      maxId(this.notifications.keys(), 1)
+    );
+  }
+
+  resetToSeed(): StoreSnapshot {
+    this.entries.clear();
+    this.items.clear();
+    this.reservations.clear();
+    this.maintenancePlans.clear();
+    this.maintenanceTasks.clear();
+    this.purchaseOrders.clear();
+    this.notifications.clear();
+
+    this.nextEntryId = 15;
+    this.nextItemId = 26;
+    this.nextReservationId = 14;
+    this.nextPlanId = 5;
+    this.nextTaskId = 8;
+    this.nextPurchaseOrderId = 14;
+    this.nextNotificationId = 4;
+
+    this.seed();
+    return this.exportSnapshot();
   }
 }
 

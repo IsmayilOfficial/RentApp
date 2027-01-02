@@ -96,14 +96,14 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                  <th className="px-4 py-2.5">Equipment</th>
-                  <th className="px-4 py-2.5">Unit serial</th>
-                  <th className="px-4 py-2.5 text-right">Days</th>
-                  <th className="px-4 py-2.5 text-right">Daily rate</th>
+                  <th className="px-4 py-2.5">Description</th>
+                  <th className="px-4 py-2.5">Unit / Ref</th>
+                  <th className="px-4 py-2.5 text-right">Qty / Days</th>
+                  <th className="px-4 py-2.5 text-right">Rate</th>
                   <th className="px-4 py-2.5 text-right">Amount</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-slate-100">
                 <tr>
                   <td className="px-4 py-3">
                     <div className="font-medium text-slate-900">{order.plant.name}</div>
@@ -115,25 +115,53 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
                       : 'Pending assignment'}
                   </td>
                   <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
-                    {order.rentalDays}
+                    {order.rentalDays}d
                   </td>
                   <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
                     {formatCurrency(order.dailyRate)}
                   </td>
                   <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums text-slate-900">
-                    {formatCurrency(order.total)}
+                    {formatCurrency(order.baseRentalTotal)}
                   </td>
                 </tr>
+                {(order.returnInspection?.checklist ?? [])
+                  .filter((item) => item.status === 'ISSUE')
+                  .map((item) => (
+                    <tr key={item.id} className="bg-amber-50/40">
+                      <td className="px-4 py-2.5">
+                        <div className="text-xs font-medium text-slate-900">{item.label}</div>
+                        {item.note && (
+                          <div className="text-[11px] text-slate-500">{item.note}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-amber-800">Return fee</td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-600">
+                        1
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-600">
+                        {formatCurrency(item.fee)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
+                        {formatCurrency(item.fee)}
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
 
           <div className="flex flex-col items-end gap-1 border-t border-slate-200 pt-4 text-sm">
-            <div className="flex w-56 justify-between text-slate-600">
-              <span>Subtotal</span>
-              <span className="font-mono tabular-nums">{formatCurrency(order.total)}</span>
+            <div className="flex w-64 justify-between text-slate-600">
+              <span>Rental subtotal</span>
+              <span className="font-mono tabular-nums">{formatCurrency(order.baseRentalTotal)}</span>
             </div>
-            <div className="flex w-56 justify-between text-base font-semibold text-slate-900">
+            {order.damageFeeTotal > 0 && (
+              <div className="flex w-64 justify-between text-amber-800">
+                <span>Damage &amp; service fees</span>
+                <span className="font-mono tabular-nums">{formatCurrency(order.damageFeeTotal)}</span>
+              </div>
+            )}
+            <div className="flex w-64 justify-between border-t border-slate-100 pt-1 text-base font-semibold text-slate-900">
               <span>Total due</span>
               <span className="font-mono tabular-nums">{formatCurrency(order.total)}</span>
             </div>
@@ -141,7 +169,20 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
 
           {order.returnedAt && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
-              <div className="font-semibold text-slate-900">Return inspection record</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900">Return inspection record</span>
+                {order.returnInspection && (
+                  <span className="font-mono text-[11px] text-slate-500">
+                    Fuel {order.returnInspection.fuelLevelPct}%
+                    {order.returnInspection.engineHours !== undefined
+                      ? ` · ${order.returnInspection.engineHours} hrs`
+                      : ''}
+                    {order.returnInspection.inspectorName
+                      ? ` · ${order.returnInspection.inspectorName}`
+                      : ''}
+                  </span>
+                )}
+              </div>
               <div className="mt-1">
                 Returned on <span className="font-mono">{order.returnedAt}</span> · Condition:{' '}
                 <span className="font-medium">
@@ -149,6 +190,23 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
                 </span>
               </div>
               {order.inspectionNotes && <p className="mt-1 text-slate-600">{order.inspectionNotes}</p>}
+
+              {order.returnInspection && order.returnInspection.checklist.length > 0 && (
+                <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 border-t border-slate-200 pt-2.5 sm:grid-cols-2">
+                  {order.returnInspection.checklist.map((item) => (
+                    <div key={item.id} className="flex items-center justify-between gap-2">
+                      <span className="truncate text-slate-600">{item.label}</span>
+                      <span
+                        className={`shrink-0 font-mono text-[11px] font-medium ${
+                          item.status === 'ISSUE' ? 'text-amber-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {item.status === 'ISSUE' ? formatCurrency(item.fee) : 'Pass'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

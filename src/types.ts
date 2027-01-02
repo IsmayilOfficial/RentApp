@@ -69,6 +69,28 @@ export interface MaintenanceTask {
   planId: number;
 }
 
+export type ReturnChecklistStatus = 'PASS' | 'ISSUE';
+
+export interface ReturnChecklistItem {
+  id: string;
+  label: string;
+  status: ReturnChecklistStatus;
+  fee: number;
+  note?: string;
+}
+
+export interface ReturnInspectionRecord {
+  returnedAt: string;
+  condition: EquipmentCondition;
+  checklist: ReturnChecklistItem[];
+  fuelLevelPct: number;
+  engineHours?: number;
+  damageFeeTotal: number;
+  inspectorName?: string;
+  notes?: string;
+  createdMaintenanceTaskId?: number;
+}
+
 export interface PurchaseOrder {
   id: number;
   reservationIds: number[];
@@ -76,12 +98,15 @@ export interface PurchaseOrder {
   issueData: string;
   paymentSchedule?: string;
   total: number;
+  baseRentalTotal?: number;
+  damageFeeTotal?: number;
   status: POStatus;
   period: BusinessPeriod;
   customer: CustomerDetails;
   returnedAt?: string;
   returnCondition?: EquipmentCondition;
   inspectionNotes?: string;
+  returnInspection?: ReturnInspectionRecord;
   allocatedSummary?: {
     id: number;
     serialNumber: string;
@@ -132,6 +157,9 @@ export interface PurchaseOrderDTO {
   returnedAt?: string;
   returnCondition?: EquipmentCondition;
   inspectionNotes?: string;
+  returnInspection?: ReturnInspectionRecord;
+  baseRentalTotal: number;
+  damageFeeTotal: number;
   status: POStatus;
   total: number;
   _links: Record<string, HateoasLink>;
@@ -238,6 +266,43 @@ export interface CustomerNotification {
   total: number;
   createdAt: string;
   read: boolean;
+}
+
+export interface ClosePurchaseOrderInput {
+  returnCondition?: EquipmentCondition;
+  inspectionNotes?: string;
+  returnedAt?: string;
+  fuelLevelPct?: number;
+  engineHours?: number;
+  inspectorName?: string;
+  checklist?: ReturnChecklistItem[];
+  autoCreateMaintenanceTask?: boolean;
+  maintenanceDescription?: string;
+  maintenanceWorkType?: TypeOfWork;
+  maintenanceStartDate?: string;
+  maintenanceEndDate?: string;
+  maintenanceCost?: number;
+}
+
+export interface StoreSnapshot {
+  version: number;
+  savedAt: string;
+  entries: PlantInventoryEntry[];
+  items: PlantInventoryItem[];
+  reservations: PlantReservation[];
+  maintenancePlans: MaintenancePlan[];
+  maintenanceTasks: MaintenanceTask[];
+  purchaseOrders: PurchaseOrder[];
+  notifications: CustomerNotification[];
+  counters: {
+    nextEntryId: number;
+    nextItemId: number;
+    nextReservationId: number;
+    nextPlanId: number;
+    nextTaskId: number;
+    nextPurchaseOrderId: number;
+    nextNotificationId: number;
+  };
 }
 
 export interface CreatePurchaseOrderInput {

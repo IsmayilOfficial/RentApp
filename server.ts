@@ -42,10 +42,13 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from './src/services/notificationService.js';
+import { store } from './src/data/store.js';
 import {
+  ClosePurchaseOrderInput,
   CreatePurchaseOrderInput,
   EquipmentCondition,
   PlantNotFoundException,
+  StoreSnapshot,
   TypeOfWork,
   ValidationError,
 } from './src/types.js';
@@ -344,17 +347,44 @@ app.post('/api/po/order/:id/close', (req: Request, res: Response, next: NextFunc
   try {
     const closedPO = closePurchaseOrder(
       Number(req.params.id),
-      (req.body ?? {}) as {
-        returnCondition?: EquipmentCondition;
-        inspectionNotes?: string;
-        returnedAt?: string;
-      },
+      (req.body ?? {}) as ClosePurchaseOrderInput,
       getBaseUrl(req)
     );
     res.json(closedPO);
   } catch (err) {
     next(err);
   }
+});
+
+// Store Snapshot Persistence & Reset (/api/store/*)
+app.get('/api/store/snapshot', (_req: Request, res: Response) => {
+  res.json(store.exportSnapshot());
+});
+
+app.put('/api/store/snapshot', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const payload = req.body as Partial<StoreSnapshot> | undefined;
+    if (
+      !payload ||
+      !Array.isArray(payload.entries) ||
+      !Array.isArray(payload.items) ||
+      !Array.isArray(payload.reservations) ||
+      !Array.isArray(payload.maintenancePlans) ||
+      !Array.isArray(payload.maintenanceTasks) ||
+      !Array.isArray(payload.purchaseOrders) ||
+      !Array.isArray(payload.notifications)
+    ) {
+      throw new ValidationError('Invalid store snapshot payload', 400);
+    }
+    store.importSnapshot(payload as StoreSnapshot);
+    res.json(store.exportSnapshot());
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/store/reset', (_req: Request, res: Response) => {
+  res.json(store.resetToSeed());
 });
 
 // Customer Notification Alerts (/api/notifications)

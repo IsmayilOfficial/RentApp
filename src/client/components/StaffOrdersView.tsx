@@ -2,8 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { CalendarClock, CheckCircle2, Download, FileText, Search } from 'lucide-react';
 import { api } from '../api';
 import {
-  EquipmentCondition,
   POStatus,
+  type ClosePurchaseOrderInput,
   type PlantInventoryItemDTO,
   type PurchaseOrderDTO,
 } from '../../types';
@@ -14,9 +14,9 @@ import {
   formatStatusLabel,
   getConditionTextClass,
   getStatusTextClass,
-  todayIso,
 } from '../utils';
 import { InvoiceModal } from './InvoiceModal';
+import { ReturnInspectionModal } from './ReturnInspectionModal';
 
 interface StaffOrdersViewProps {
   orders: PurchaseOrderDTO[];
@@ -39,12 +39,6 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
   const [extendEnd, setExtendEnd] = useState('');
 
   const [closingOrder, setClosingOrder] = useState<PurchaseOrderDTO | null>(null);
-  const [returnCondition, setReturnCondition] = useState<EquipmentCondition>(
-    EquipmentCondition.SERVICEABLE
-  );
-  const [inspectionNotes, setInspectionNotes] = useState('');
-  const [returnedAt, setReturnedAt] = useState(() => todayIso());
-
   const [invoiceOrder, setInvoiceOrder] = useState<PurchaseOrderDTO | null>(null);
 
   const filtered = useMemo(() => {
@@ -158,35 +152,37 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
 
   function openCloseModal(po: PurchaseOrderDTO) {
     setClosingOrder(po);
-    setReturnCondition(EquipmentCondition.SERVICEABLE);
-    setInspectionNotes('');
-    setReturnedAt(todayIso());
     setFeedback(null);
   }
 
-  async function handleCloseSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleCloseSubmit(payload: ClosePurchaseOrderInput) {
     if (!closingOrder) return;
     const poId = closingOrder._id;
     setBusyId(poId);
     setFeedback(null);
     try {
-      await api.closeOrder(poId, {
-        returnCondition,
-        inspectionNotes,
-        returnedAt,
-      });
+      const closed = await api.closeOrder(poId, payload);
       setClosingOrder(null);
       await onRefresh();
+      const feePart =
+        closed.damageFeeTotal > 0
+          ? ` with ${formatCurrency(closed.damageFeeTotal)} in inspection fees`
+          : '';
+      const taskPart = closed.returnInspection?.createdMaintenanceTaskId
+        ? ' and scheduled a follow-up maintenance task'
+        : '';
       setFeedback({
         type: 'success',
-        text: `Closed PO-${String(poId).padStart(4, '0')} and recorded unit condition (${formatConditionLabel(returnCondition)}).`,
+        text: `Closed PO-${String(poId).padStart(4, '0')} (${formatConditionLabel(
+          closed.returnCondition ?? payload.returnCondition!
+        )})${feePart}${taskPart}.`,
       });
     } catch (err) {
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : 'Unable to close purchase order.',
       });
+      throw err;
     } finally {
       setBusyId(null);
     }
@@ -195,7 +191,24 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
   function handleExportCsv() {
     downloadCsv(
       'staff-purchase-orders.csv',
-      ['Order', 'Issue Date', 'Company', 'Contact', 'Site Address', 'Equipment', 'Assigned Unit', 'Start Date', 'End Date', 'Days', 'Total EUR', 'Status', 'Returned At', 'Return Condition'],
+      [
+        'Order',
+        'Issue Date',
+        'Company',
+        'Contact',
+        'Site Address',
+        'Equipment',
+        'Assigned Unit',
+        'Start Date',
+        'End Date',
+        'Days',
+        'Rental Subtotal EUR',
+        'Damage Fees EUR',
+        'Total EUR',
+        'Status',
+        'Returned At',
+        'Return Condition',
+      ],
       filtered.map((po) => [
         `PO-${String(po._id).padStart(4, '0')}`,
         po.issueData,
@@ -207,6 +220,8 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
         po.rentalPeriod.startDate,
         po.rentalPeriod.endDate,
         po.rentalDays,
+        po.baseRentalTotal,
+        po.damageFeeTotal,
         po.total,
         po.status,
         po.returnedAt ?? '',
@@ -356,7 +371,12 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
                           : 'Unassigned'}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-sm font-medium tabular-nums text-slate-900">
-                        {formatCurrency(po.total)}
+                        <div>{formatCurrency(po.total)}</div>
+                        {po.damageFeeTotal > 0 && (
+                          <div className="text-[11px] font-normal text-amber-700">
+                            incl. {formatCurrency(po.damageFeeTotal)} fees
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         <div className={`text-xs font-medium ${getStatusTextClass(po.status)}`}>
@@ -640,85 +660,14 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
         </div>
       )}
 
-      {/* Return & Close Inspection Modal */}
+      {/* Guided 3-Step Return & Close Inspection Modal */}
       {closingOrder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={(e) => void handleCloseSubmit(e)}
-            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6"
-          >
-            <h3 className="text-lg font-semibold text-slate-900">
-              Return &amp; inspect · PO-{String(closingOrder._id).padStart(4, '0')}
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Returning{' '}
-              <span className="font-mono font-medium text-slate-900">
-                {closingOrder.allocatedItems.map((i) => i.serialNumber).join(', ')}
-              </span>{' '}
-              releases the unit reservation and updates its fleet condition.
-            </p>
-            <div className="mt-4 space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Return date</label>
-                <input
-                  required
-                  type="date"
-                  value={returnedAt}
-                  onChange={(e) => setReturnedAt(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-amber-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Post-rental inspection condition
-                </label>
-                <select
-                  value={returnCondition}
-                  onChange={(e) => setReturnCondition(e.target.value as EquipmentCondition)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
-                >
-                  {Object.values(EquipmentCondition).map((cond) => (
-                    <option key={cond} value={cond}>
-                      {formatConditionLabel(cond)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Inspection notes
-                </label>
-                <textarea
-                  rows={3}
-                  value={inspectionNotes}
-                  onChange={(e) => setInspectionNotes(e.target.value)}
-                  placeholder="Fuel level, hydraulic checks, wear or damage notes..."
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
-                />
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setClosingOrder(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busyId === closingOrder._id}
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
-              >
-                Confirm return &amp; close
-              </button>
-            </div>
-          </form>
-        </div>
+        <ReturnInspectionModal
+          order={closingOrder}
+          submitting={busyId === closingOrder._id}
+          onClose={() => setClosingOrder(null)}
+          onSubmit={handleCloseSubmit}
+        />
       )}
 
       {invoiceOrder && <InvoiceModal order={invoiceOrder} onClose={() => setInvoiceOrder(null)} />}

@@ -1,4 +1,5 @@
 import type {
+  ClosePurchaseOrderInput,
   CustomerDetails,
   CustomerNotification,
   EquipmentCondition,
@@ -9,6 +10,7 @@ import type {
   PlantInventoryItemDTO,
   PurchaseOrderDTO,
   ScheduleUnitRowDTO,
+  StoreSnapshot,
   TypeOfWork,
   YearlyMaintenanceCostDTO,
 } from '../types';
@@ -93,14 +95,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  closeOrder: (
-    id: number,
-    payload: {
-      returnCondition: EquipmentCondition;
-      inspectionNotes?: string;
-      returnedAt?: string;
-    }
-  ) =>
+  closeOrder: (id: number, payload: ClosePurchaseOrderInput) =>
     requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/close`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -179,4 +174,15 @@ export const api = {
       '/api/notifications/read-all',
       { method: 'POST' }
     ),
+
+  getSnapshot: () => requestJson<StoreSnapshot>('/api/store/snapshot'),
+
+  restoreSnapshot: (snapshot: StoreSnapshot) =>
+    requestJson<StoreSnapshot>('/api/store/snapshot', {
+      method: 'PUT',
+      body: JSON.stringify(snapshot),
+    }),
+
+  resetSampleData: () =>
+    requestJson<StoreSnapshot>('/api/store/reset', { method: 'POST' }),
 };

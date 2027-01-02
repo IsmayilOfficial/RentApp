@@ -1,6 +1,7 @@
 import { calculateRentalDays, store } from '../data/store.js';
 import {
   BusinessPeriod,
+  ClosePurchaseOrderInput,
   CreatePurchaseOrderInput,
   CustomerDetails,
   EquipmentCondition,
@@ -8,10 +9,13 @@ import {
   PlantReservation,
   PurchaseOrder,
   PurchaseOrderDTO,
+  ReturnChecklistItem,
+  TypeOfWork,
   ValidationError,
 } from '../types.js';
 import { findAvailableItems, isReservedDuring, toEntryDTO } from './inventoryService.js';
 import { emitOrderStatusNotification } from './notificationService.js';
+import { createMaintenanceTask } from './maintenanceService.js';
 
 function todayIso(): string {
   const now = new Date();
@@ -115,6 +119,9 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     links.extend = { href: `${baseUrl}/api/po/order/${po.id}/extend` };
   }
 
+  const baseRentalTotal = po.baseRentalTotal ?? computePOPrice(po);
+  const damageFeeTotal = po.returnInspection?.damageFeeTotal ?? po.damageFeeTotal ?? 0;
+
   return {
     _id: po.id,
     rentalPeriod: { ...po.period },
@@ -127,8 +134,11 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     returnedAt: po.returnedAt,
     returnCondition: po.returnCondition,
     inspectionNotes: po.inspectionNotes,
+    returnInspection: po.returnInspection,
+    baseRentalTotal,
+    damageFeeTotal,
     status: po.status,
-    total: po.total || computePOPrice(po),
+    total: po.total || baseRentalTotal + damageFeeTotal,
     _links: links,
   };
 }
@@ -368,11 +378,7 @@ export function extendPurchaseOrder(
 
 export function closePurchaseOrder(
   id: number,
-  input: {
-    returnCondition?: EquipmentCondition;
-    inspectionNotes?: string;
-    returnedAt?: string;
-  },
+  input: ClosePurchaseOrderInput,
   baseUrl = ''
 ): PurchaseOrderDTO {
   const po = checkPO(id, POStatus.OPEN, 'Only open purchase orders can be returned and closed');
@@ -385,8 +391,42 @@ export function closePurchaseOrder(
   const returnedAt =
     input.returnedAt && isValidIsoDate(input.returnedAt) ? input.returnedAt : todayIso();
   const inspectionNotes = (input.inspectionNotes ?? '').trim() || undefined;
+  const inspectorName = (input.inspectorName ?? '').trim() || undefined;
+
+  const rawFuel = Number(input.fuelLevelPct);
+  const fuelLevelPct = Number.isFinite(rawFuel) ? Math.min(100, Math.max(0, Math.round(rawFuel))) : 100;
+
+  const rawHours = input.engineHours !== undefined ? Number(input.engineHours) : NaN;
+  const engineHours = Number.isFinite(rawHours) && rawHours >= 0 ? Math.round(rawHours) : undefined;
+
+  const checklist: ReturnChecklistItem[] = Array.isArray(input.checklist)
+    ? input.checklist
+        .filter((item) => item && typeof item.label === 'string' && item.label.trim().length > 0)
+        .map((item, index) => {
+          const status = item.status === 'ISSUE' ? 'ISSUE' : 'PASS';
+          const numericFee = Number(item.fee);
+          const fee =
+            status === 'ISSUE' && Number.isFinite(numericFee) && numericFee > 0
+              ? Math.round(numericFee)
+              : 0;
+          return {
+            id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `item-${index + 1}`,
+            label: item.label.trim(),
+            status,
+            fee,
+            note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : undefined,
+          };
+        })
+    : [];
+
+  const damageFeeTotal = checklist
+    .filter((item) => item.status === 'ISSUE')
+    .reduce((sum, item) => sum + item.fee, 0);
+
+  const baseRentalTotal = computePOPrice(po);
 
   const summary: NonNullable<PurchaseOrder['allocatedSummary']> = [];
+  let primaryItemId: number | null = null;
   for (const resId of po.reservationIds) {
     const res = store.reservations.get(resId);
     if (!res) continue;
@@ -395,6 +435,7 @@ export function closePurchaseOrder(
 
     const item = store.items.get(res.plantId);
     if (item) {
+      if (primaryItemId === null) primaryItemId = item.id;
       item.equipmentCondition = returnCondition;
       store.items.set(item.id, item);
       summary.push({
@@ -405,12 +446,59 @@ export function closePurchaseOrder(
     }
   }
 
+  let createdMaintenanceTaskId: number | undefined;
+  const flaggedLabels = checklist.filter((c) => c.status === 'ISSUE').map((c) => c.label);
+  if (input.autoCreateMaintenanceTask && primaryItemId !== null) {
+    const defaultDesc =
+      flaggedLabels.length > 0
+        ? `Post-return service (PO-${String(po.id).padStart(4, '0')}): ${flaggedLabels.join(', ')}`
+        : `Post-return inspection service (PO-${String(po.id).padStart(4, '0')})`;
+    const description = (input.maintenanceDescription ?? '').trim() || defaultDesc;
+    const workType =
+      input.maintenanceWorkType && Object.values(TypeOfWork).includes(input.maintenanceWorkType)
+        ? input.maintenanceWorkType
+        : TypeOfWork.CORRECTIVE;
+    const startDate =
+      input.maintenanceStartDate && isValidIsoDate(input.maintenanceStartDate)
+        ? input.maintenanceStartDate
+        : returnedAt;
+    const endDate =
+      input.maintenanceEndDate && isValidIsoDate(input.maintenanceEndDate) && input.maintenanceEndDate >= startDate
+        ? input.maintenanceEndDate
+        : startDate;
+    const rawCost = input.maintenanceCost !== undefined ? Number(input.maintenanceCost) : damageFeeTotal;
+    const price = Number.isFinite(rawCost) && rawCost >= 0 ? Math.round(rawCost) : 0;
+
+    const createdTask = createMaintenanceTask({
+      plantId: primaryItemId,
+      description,
+      typeOfWork: workType,
+      startDate,
+      endDate,
+      price,
+    });
+    createdMaintenanceTaskId = createdTask.id;
+  }
+
   po.allocatedSummary = summary;
   po.status = POStatus.CLOSED;
   po.returnedAt = returnedAt;
   po.returnCondition = returnCondition;
   po.inspectionNotes = inspectionNotes;
-  po.total = computePOPrice(po);
+  po.baseRentalTotal = baseRentalTotal;
+  po.damageFeeTotal = damageFeeTotal;
+  po.total = baseRentalTotal + damageFeeTotal;
+  po.returnInspection = {
+    returnedAt,
+    condition: returnCondition,
+    checklist,
+    fuelLevelPct,
+    engineHours,
+    damageFeeTotal,
+    inspectorName,
+    notes: inspectionNotes,
+    createdMaintenanceTaskId,
+  };
   store.purchaseOrders.set(po.id, po);
   emitOrderStatusNotification(po, 'CLOSED');
 

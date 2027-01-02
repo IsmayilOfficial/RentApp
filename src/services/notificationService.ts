@@ -98,8 +98,19 @@ export function emitOrderStatusNotification(
   } else {
     const conditionLabel = formatConditionLabel(po.returnCondition);
     const returnDate = po.returnedAt ?? po.period.endDate;
-    title = `${poCode} closed and return inspection recorded`;
-    message = `${plantName} (${serialLabel}) was returned on ${returnDate} (${conditionLabel}). Final total: EUR ${po.total}.`;
+    const inspection = po.returnInspection;
+    const damageFeeTotal = inspection?.damageFeeTotal ?? po.damageFeeTotal ?? 0;
+    const baseRentalTotal = po.baseRentalTotal ?? Math.max(0, po.total - damageFeeTotal);
+    const flaggedItems = (inspection?.checklist ?? []).filter((item) => item.status === 'ISSUE');
+
+    title =
+      damageFeeTotal > 0
+        ? `${poCode} closed with EUR ${damageFeeTotal} in inspection fees`
+        : `${poCode} closed and return inspection recorded`;
+    message =
+      damageFeeTotal > 0
+        ? `${plantName} (${serialLabel}) was returned on ${returnDate} (${conditionLabel}) with ${flaggedItems.length} flagged ${flaggedItems.length === 1 ? 'item' : 'items'}. Final total: EUR ${po.total} (incl. EUR ${damageFeeTotal} fees).`
+        : `${plantName} (${serialLabel}) was returned on ${returnDate} (${conditionLabel}). Final total: EUR ${po.total}.`;
     emailSubject = `[Rentit] Order ${poCode} Closed — ${plantName} Return Complete`;
     emailBody = [
       `Hello ${contactName},`,
@@ -112,7 +123,25 @@ export function emitOrderStatusNotification(
       `- Rental period: ${periodLabel}`,
       `- Return date: ${returnDate}`,
       `- Inspection condition: ${conditionLabel}`,
+      ...(inspection?.inspectorName ? [`- Inspector: ${inspection.inspectorName}`] : []),
+      ...(inspection ? [`- Fuel level: ${inspection.fuelLevelPct}%`] : []),
+      ...(inspection?.engineHours !== undefined
+        ? [`- Engine meter hours: ${inspection.engineHours} hrs`]
+        : []),
+      ...(flaggedItems.length > 0
+        ? [
+            '',
+            'Inspection Charges:',
+            ...flaggedItems.map(
+              (item) =>
+                `- ${item.label}: EUR ${item.fee}${item.note ? ` (${item.note})` : ''}`
+            ),
+            '',
+          ]
+        : []),
       ...(po.inspectionNotes ? [`- Inspection notes: ${po.inspectionNotes}`] : []),
+      `- Base rental subtotal: EUR ${baseRentalTotal}`,
+      ...(damageFeeTotal > 0 ? [`- Damage & service fees: EUR ${damageFeeTotal}`] : []),
       `- Final total: EUR ${po.total}`,
       '',
       'Thank you for renting with Rentit.',
