@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BarChart3,
   Bell,
   CalendarRange,
   ClipboardList,
@@ -16,6 +17,7 @@ import {
 import { api } from './api';
 import type {
   CustomerNotification,
+  FleetAnalyticsDTO,
   MaintenancePlanDTO,
   OverviewDTO,
   PlantInventoryEntryDTO,
@@ -31,13 +33,21 @@ import { CustomerNotificationsView } from './components/CustomerNotificationsVie
 import { StaffOverviewView } from './components/StaffOverviewView';
 import { StaffOrdersView } from './components/StaffOrdersView';
 import { StaffBillingView } from './components/StaffBillingView';
+import { StaffAnalyticsView } from './components/StaffAnalyticsView';
 import { StaffScheduleView } from './components/StaffScheduleView';
 import { StaffCatalogView } from './components/StaffCatalogView';
 import { StaffMaintenanceView } from './components/StaffMaintenanceView';
 
 type RoleMode = 'customer' | 'staff';
 type CustomerTab = 'rent' | 'my-orders' | 'alerts';
-type StaffTab = 'overview' | 'orders' | 'billing' | 'schedule' | 'catalog' | 'maintenance';
+type StaffTab =
+  | 'overview'
+  | 'orders'
+  | 'billing'
+  | 'analytics'
+  | 'schedule'
+  | 'catalog'
+  | 'maintenance';
 
 const STORAGE_KEY = 'rentit_store_snapshot_v1';
 
@@ -54,6 +64,7 @@ export default function App() {
   const [costs, setCosts] = useState<YearlyMaintenanceCostDTO[]>([]);
   const [scheduleRows, setScheduleRows] = useState<ScheduleUnitRowDTO[]>([]);
   const [overview, setOverview] = useState<OverviewDTO | null>(null);
+  const [analytics, setAnalytics] = useState<FleetAnalyticsDTO | null>(null);
   const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
   const [dismissedAlertId, setDismissedAlertId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,6 +90,7 @@ export default function App() {
         costsData,
         scheduleData,
         overviewData,
+        analyticsData,
         notificationsData,
       ] = await Promise.all([
         api.listOrders(),
@@ -88,6 +100,7 @@ export default function App() {
         api.getYearlyMaintenanceCosts(),
         api.getSchedule(),
         api.getOverview(),
+        api.getAnalytics(),
         api.listNotifications(),
       ]);
       setOrders(ordersData);
@@ -97,6 +110,7 @@ export default function App() {
       setCosts(costsData);
       setScheduleRows(scheduleData);
       setOverview(overviewData);
+      setAnalytics(analyticsData);
       setNotifications(notificationsData);
 
       if (persistSnapshot) {
@@ -203,11 +217,13 @@ export default function App() {
           ? 'Staff / Purchase orders'
           : staffTab === 'billing'
             ? 'Staff / Billing & invoices'
-            : staffTab === 'schedule'
-              ? 'Staff / Fleet schedule'
-              : staffTab === 'catalog'
-                ? 'Staff / Catalog & fleet'
-                : 'Staff / Maintenance';
+            : staffTab === 'analytics'
+              ? 'Staff / Fleet analytics'
+              : staffTab === 'schedule'
+                ? 'Staff / Fleet schedule'
+                : staffTab === 'catalog'
+                  ? 'Staff / Catalog & fleet'
+                  : 'Staff / Maintenance';
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -373,6 +389,21 @@ export default function App() {
                   {openInvoiceCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStaffTab('analytics');
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                staffTab === 'analytics'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="h-4 w-4 shrink-0" />
+              <span>Analytics</span>
             </button>
             <button
               type="button"
@@ -607,6 +638,10 @@ export default function App() {
 
           {role === 'staff' && staffTab === 'billing' && (
             <StaffBillingView orders={orders} loading={loading} onRefresh={refreshAll} />
+          )}
+
+          {role === 'staff' && staffTab === 'analytics' && (
+            <StaffAnalyticsView analytics={analytics} loading={loading} />
           )}
 
           {role === 'staff' && staffTab === 'schedule' && (

@@ -3,6 +3,7 @@ import type {
   CustomerDetails,
   CustomerNotification,
   EquipmentCondition,
+  FleetAnalyticsDTO,
   MaintenancePlanDTO,
   MaintenanceTask,
   OverviewDTO,
@@ -42,6 +43,8 @@ async function requestJson<T>(url: string, options?: RequestInit, allowStatuses:
 
 export const api = {
   getOverview: () => requestJson<OverviewDTO>('/api/overview'),
+
+  getAnalytics: () => requestJson<FleetAnalyticsDTO>('/api/analytics'),
 
   getSchedule: () => requestJson<ScheduleUnitRowDTO[]>('/api/schedule'),
 

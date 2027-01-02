@@ -35,6 +35,7 @@ import {
   createMaintenancePlan,
   createMaintenanceTask,
   deleteMaintenanceTask,
+  getFleetAnalytics,
   getFleetSchedule,
   getOverviewMetrics,
   getYearlyMaintenanceCosts,
@@ -83,6 +84,11 @@ function isIsoDate(value: string): boolean {
 // Overview KPIs
 app.get('/api/overview', (req: Request, res: Response) => {
   res.json(getOverviewMetrics(getBaseUrl(req)));
+});
+
+// Fleet Utilization & Unit Profitability Analytics
+app.get('/api/analytics', (_req: Request, res: Response) => {
+  res.json(getFleetAnalytics());
 });
 
 // SalesRestController (/api/sales/*)

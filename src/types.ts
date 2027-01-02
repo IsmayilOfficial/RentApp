@@ -259,6 +259,53 @@ export interface MonthlyRevenuePointDTO {
   orderCount: number;
 }
 
+export interface UnitProfitabilityDTO {
+  unitId: number;
+  serialNumber: string;
+  plantEntryId: number;
+  plantName: string;
+  plantDescription: string;
+  dailyRate: number;
+  equipmentCondition: EquipmentCondition;
+  rentalOrderCount: number;
+  rentedDays: number;
+  maintenanceDays: number;
+  rentalRevenue: number;
+  maintenanceCost: number;
+  netProfit: number;
+  roiPct: number | null;
+  utilizationPct: number;
+}
+
+export interface ModelProfitabilityDTO {
+  plantEntryId: number;
+  plantName: string;
+  plantDescription: string;
+  unitCount: number;
+  rentedDays: number;
+  rentalRevenue: number;
+  maintenanceCost: number;
+  netProfit: number;
+  avgUtilizationPct: number;
+}
+
+export interface FleetAnalyticsDTO {
+  windowDays: number;
+  totalRentalRevenue: number;
+  totalMaintenanceCost: number;
+  totalNetProfit: number;
+  overallRoiPct: number | null;
+  avgUtilizationPct: number;
+  activeUnitCount: number;
+  topPerformer: {
+    serialNumber: string;
+    plantName: string;
+    netProfit: number;
+  } | null;
+  units: UnitProfitabilityDTO[];
+  models: ModelProfitabilityDTO[];
+}
+
 export interface OverviewDTO {
   fleetTotal: number;
   serviceableCount: number;

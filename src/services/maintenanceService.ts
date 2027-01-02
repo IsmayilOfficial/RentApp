@@ -1,9 +1,11 @@
-import { store } from '../data/store.js';
+import { calculateRentalDays, dateOffsetIso, store } from '../data/store.js';
 import {
   EquipmentCondition,
+  FleetAnalyticsDTO,
   MaintenancePlan,
   MaintenancePlanDTO,
   MaintenanceTask,
+  ModelProfitabilityDTO,
   MonthlyRevenuePointDTO,
   OverviewDTO,
   POStatus,
@@ -11,6 +13,7 @@ import {
   ScheduleEventDTO,
   ScheduleUnitRowDTO,
   TypeOfWork,
+  UnitProfitabilityDTO,
   ValidationError,
   YearlyMaintenanceCostDTO,
 } from '../types.js';
@@ -329,5 +332,161 @@ export function getOverviewMetrics(baseUrl = ''): OverviewDTO {
     needsAttentionItems,
     yearlyCosts,
     monthlyRevenue,
+  };
+}
+
+function overlapDaysInWindow(
+  startDate: string,
+  endDate: string,
+  windowStart: string,
+  windowEnd: string
+): number {
+  const clampedStart = startDate > windowStart ? startDate : windowStart;
+  const clampedEnd = endDate < windowEnd ? endDate : windowEnd;
+  if (clampedStart > clampedEnd) return 0;
+  return calculateRentalDays(clampedStart, clampedEnd);
+}
+
+export function getFleetAnalytics(): FleetAnalyticsDTO {
+  const windowDays = 180;
+  const windowStart = dateOffsetIso(-159);
+  const windowEnd = dateOffsetIso(20);
+
+  const revenueByItem = new Map<number, number>();
+  const ordersByItem = new Map<number, Set<number>>();
+  const rentedDaysByItem = new Map<number, number>();
+
+  for (const po of store.purchaseOrders.values()) {
+    if (po.status === POStatus.REJECTED) continue;
+    const assignedResIds = po.reservationIds.filter((rid) => store.reservations.has(rid));
+    const shareCount = assignedResIds.length;
+    if (shareCount === 0) continue;
+
+    const poRevenueShare = (po.total || 0) / shareCount;
+    for (const rid of assignedResIds) {
+      const res = store.reservations.get(rid);
+      if (!res) continue;
+      const itemId = res.plantId;
+      revenueByItem.set(itemId, (revenueByItem.get(itemId) ?? 0) + poRevenueShare);
+      const poSet = ordersByItem.get(itemId) ?? new Set<number>();
+      poSet.add(po.id);
+      ordersByItem.set(itemId, poSet);
+
+      const days = overlapDaysInWindow(
+        res.schedule.startDate,
+        res.schedule.endDate,
+        windowStart,
+        windowEnd
+      );
+      rentedDaysByItem.set(itemId, (rentedDaysByItem.get(itemId) ?? 0) + days);
+    }
+  }
+
+  const maintCostByItem = new Map<number, number>();
+  const maintDaysByItem = new Map<number, number>();
+  for (const task of store.maintenanceTasks.values()) {
+    const plan = store.maintenancePlans.get(task.planId);
+    if (!plan) continue;
+    const itemId = plan.plantId;
+    maintCostByItem.set(itemId, (maintCostByItem.get(itemId) ?? 0) + task.price);
+    const days = calculateRentalDays(task.schedule.startDate, task.schedule.endDate);
+    maintDaysByItem.set(itemId, (maintDaysByItem.get(itemId) ?? 0) + days);
+  }
+
+  const units: UnitProfitabilityDTO[] = Array.from(store.items.values())
+    .map((item) => {
+      const entry = store.entries.get(item.plantInfoId);
+      const rentalRevenue = Math.round(revenueByItem.get(item.id) ?? 0);
+      const maintenanceCost = Math.round(maintCostByItem.get(item.id) ?? 0);
+      const netProfit = rentalRevenue - maintenanceCost;
+      const rentedDays = rentedDaysByItem.get(item.id) ?? 0;
+      const maintenanceDays = maintDaysByItem.get(item.id) ?? 0;
+      const rentalOrderCount = ordersByItem.get(item.id)?.size ?? 0;
+      const roiPct =
+        maintenanceCost > 0 ? Math.round(((rentalRevenue - maintenanceCost) / maintenanceCost) * 100) : null;
+      const utilizationPct = Math.min(100, Math.round((rentedDays / windowDays) * 100));
+
+      return {
+        unitId: item.id,
+        serialNumber: item.serialNumber,
+        plantEntryId: item.plantInfoId,
+        plantName: entry?.name ?? 'Unknown plant',
+        plantDescription: entry?.description ?? '',
+        dailyRate: entry?.price ?? 0,
+        equipmentCondition: item.equipmentCondition,
+        rentalOrderCount,
+        rentedDays,
+        maintenanceDays,
+        rentalRevenue,
+        maintenanceCost,
+        netProfit,
+        roiPct,
+        utilizationPct,
+      };
+    })
+    .sort((a, b) => b.netProfit - a.netProfit || b.rentalRevenue - a.rentalRevenue || a.serialNumber.localeCompare(b.serialNumber));
+
+  const modelBuckets = new Map<number, ModelProfitabilityDTO & { utilSum: number }>();
+  for (const unit of units) {
+    const existing = modelBuckets.get(unit.plantEntryId) ?? {
+      plantEntryId: unit.plantEntryId,
+      plantName: unit.plantName,
+      plantDescription: unit.plantDescription,
+      unitCount: 0,
+      rentedDays: 0,
+      rentalRevenue: 0,
+      maintenanceCost: 0,
+      netProfit: 0,
+      avgUtilizationPct: 0,
+      utilSum: 0,
+    };
+    existing.unitCount += 1;
+    existing.rentedDays += unit.rentedDays;
+    existing.rentalRevenue += unit.rentalRevenue;
+    existing.maintenanceCost += unit.maintenanceCost;
+    existing.netProfit += unit.netProfit;
+    existing.utilSum += unit.utilizationPct;
+    modelBuckets.set(unit.plantEntryId, existing);
+  }
+
+  const models: ModelProfitabilityDTO[] = Array.from(modelBuckets.values())
+    .map(({ utilSum, ...model }) => ({
+      ...model,
+      avgUtilizationPct: model.unitCount > 0 ? Math.round(utilSum / model.unitCount) : 0,
+    }))
+    .sort((a, b) => b.netProfit - a.netProfit || b.rentalRevenue - a.rentalRevenue);
+
+  const totalRentalRevenue = units.reduce((sum, u) => sum + u.rentalRevenue, 0);
+  const totalMaintenanceCost = units.reduce((sum, u) => sum + u.maintenanceCost, 0);
+  const totalNetProfit = totalRentalRevenue - totalMaintenanceCost;
+  const overallRoiPct =
+    totalMaintenanceCost > 0
+      ? Math.round(((totalRentalRevenue - totalMaintenanceCost) / totalMaintenanceCost) * 100)
+      : null;
+  const avgUtilizationPct =
+    units.length > 0
+      ? Math.round(units.reduce((sum, u) => sum + u.utilizationPct, 0) / units.length)
+      : 0;
+  const activeUnitCount = units.filter((u) => u.rentalOrderCount > 0 || u.maintenanceCost > 0).length;
+  const topPerformer =
+    units.length > 0 && units[0].netProfit > 0
+      ? {
+          serialNumber: units[0].serialNumber,
+          plantName: units[0].plantName,
+          netProfit: units[0].netProfit,
+        }
+      : null;
+
+  return {
+    windowDays,
+    totalRentalRevenue,
+    totalMaintenanceCost,
+    totalNetProfit,
+    overallRoiPct,
+    avgUtilizationPct,
+    activeUnitCount,
+    topPerformer,
+    units,
+    models,
   };
 }
