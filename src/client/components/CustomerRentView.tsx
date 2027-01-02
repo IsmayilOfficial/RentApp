@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Search } from 'lucide-react';
 import { api } from '../api';
-import type { PlantInventoryEntryDTO, PurchaseOrderDTO } from '../../types';
+import type { CustomerDetails, PlantInventoryEntryDTO, PurchaseOrderDTO } from '../../types';
 import {
   addDaysIso,
   calculateRentalDays,
@@ -12,9 +12,10 @@ import {
 
 interface CustomerRentViewProps {
   onOrderCreated: (po: PurchaseOrderDTO) => void;
+  initialCustomer?: CustomerDetails | null;
 }
 
-export function CustomerRentView({ onOrderCreated }: CustomerRentViewProps) {
+export function CustomerRentView({ onOrderCreated, initialCustomer }: CustomerRentViewProps) {
   const [queryName, setQueryName] = useState('');
   const [startDate, setStartDate] = useState(() => addDaysIso(1));
   const [endDate, setEndDate] = useState(() => addDaysIso(4));
@@ -31,6 +32,16 @@ export function CustomerRentView({ onOrderCreated }: CustomerRentViewProps) {
   const [phone, setPhone] = useState('');
   const [siteAddress, setSiteAddress] = useState('');
   const [reference, setReference] = useState('');
+
+  useEffect(() => {
+    if (!initialCustomer) return;
+    setCompanyName(initialCustomer.companyName ?? '');
+    setContactName(initialCustomer.contactName ?? '');
+    setEmail(initialCustomer.email ?? '');
+    setPhone(initialCustomer.phone ?? '');
+    setSiteAddress(initialCustomer.siteAddress ?? '');
+    setReference('');
+  }, [initialCustomer]);
 
   const rentalDays = calculateRentalDays(startDate, endDate);
 

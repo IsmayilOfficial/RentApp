@@ -11,11 +11,13 @@ import {
   RotateCcw,
   Search,
   ShoppingBag,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
 import { api } from './api';
 import type {
+  CustomerDetails,
   CustomerNotification,
   FleetAnalyticsDTO,
   MaintenancePlanDTO,
@@ -33,6 +35,7 @@ import { CustomerNotificationsView } from './components/CustomerNotificationsVie
 import { StaffOverviewView } from './components/StaffOverviewView';
 import { StaffOrdersView } from './components/StaffOrdersView';
 import { StaffBillingView } from './components/StaffBillingView';
+import { StaffCustomersView } from './components/StaffCustomersView';
 import { StaffAnalyticsView } from './components/StaffAnalyticsView';
 import { StaffScheduleView } from './components/StaffScheduleView';
 import { StaffCatalogView } from './components/StaffCatalogView';
@@ -44,6 +47,7 @@ type StaffTab =
   | 'overview'
   | 'orders'
   | 'billing'
+  | 'customers'
   | 'analytics'
   | 'schedule'
   | 'catalog'
@@ -69,6 +73,7 @@ export default function App() {
   const [dismissedAlertId, setDismissedAlertId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
+  const [prefillCustomer, setPrefillCustomer] = useState<CustomerDetails | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
 
@@ -217,13 +222,15 @@ export default function App() {
           ? 'Staff / Purchase orders'
           : staffTab === 'billing'
             ? 'Staff / Billing & invoices'
-            : staffTab === 'analytics'
-              ? 'Staff / Fleet analytics'
-              : staffTab === 'schedule'
-                ? 'Staff / Fleet schedule'
-                : staffTab === 'catalog'
-                  ? 'Staff / Catalog & fleet'
-                  : 'Staff / Maintenance';
+            : staffTab === 'customers'
+              ? 'Staff / Customers'
+              : staffTab === 'analytics'
+                ? 'Staff / Fleet analytics'
+                : staffTab === 'schedule'
+                  ? 'Staff / Fleet schedule'
+                  : staffTab === 'catalog'
+                    ? 'Staff / Catalog & fleet'
+                    : 'Staff / Maintenance';
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -389,6 +396,21 @@ export default function App() {
                   {openInvoiceCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStaffTab('customers');
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                staffTab === 'customers'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Users className="h-4 w-4 shrink-0" />
+              <span>Customers</span>
             </button>
             <button
               type="button"
@@ -602,7 +624,13 @@ export default function App() {
             )}
 
           {role === 'customer' && customerTab === 'rent' && (
-            <CustomerRentView onOrderCreated={handleOrderCreated} />
+            <CustomerRentView
+              onOrderCreated={(po) => {
+                setPrefillCustomer(null);
+                handleOrderCreated(po);
+              }}
+              initialCustomer={prefillCustomer}
+            />
           )}
 
           {role === 'customer' && customerTab === 'my-orders' && (
@@ -638,6 +666,19 @@ export default function App() {
 
           {role === 'staff' && staffTab === 'billing' && (
             <StaffBillingView orders={orders} loading={loading} onRefresh={refreshAll} />
+          )}
+
+          {role === 'staff' && staffTab === 'customers' && (
+            <StaffCustomersView
+              orders={orders}
+              loading={loading}
+              onStartOrderForCustomer={(customer) => {
+                setPrefillCustomer(customer);
+                setRole('customer');
+                setCustomerTab('rent');
+                setBanner(`Booking pre-filled for returning client ${customer.companyName}.`);
+              }}
+            />
           )}
 
           {role === 'staff' && staffTab === 'analytics' && (
