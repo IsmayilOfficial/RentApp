@@ -5,8 +5,10 @@ import { POStatus, type PurchaseOrderDTO } from '../../types';
 import {
   downloadCsv,
   formatCurrency,
+  formatDispatchStatusLabel,
   formatPaymentStatusLabel,
   formatStatusLabel,
+  getDispatchStatusTextClass,
   getPaymentStatusTextClass,
   getStatusTextClass,
 } from '../utils';
@@ -208,9 +210,20 @@ export function CustomerOrdersView({
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">
-                      {po.allocatedItems.length > 0
-                        ? po.allocatedItems.map((i) => i.serialNumber).join(', ')
-                        : 'Unassigned'}
+                      <div>
+                        {po.allocatedItems.length > 0
+                          ? po.allocatedItems.map((i) => i.serialNumber).join(', ')
+                          : 'Unassigned'}
+                      </div>
+                      {po.status !== POStatus.REJECTED && (
+                        <div
+                          className={`mt-0.5 font-sans text-[11px] font-medium ${getDispatchStatusTextClass(
+                            po.dispatch.status
+                          )}`}
+                        >
+                          {formatDispatchStatusLabel(po.dispatch.status)}
+                        </div>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-sm font-medium tabular-nums text-slate-900">
                       <div>{formatCurrency(po.total)}</div>

@@ -4,6 +4,8 @@ import {
   ClosePurchaseOrderInput,
   CreatePurchaseOrderInput,
   CustomerDetails,
+  DispatchDetails,
+  DispatchStatus,
   EquipmentCondition,
   POStatus,
   PaymentMethod,
@@ -15,6 +17,7 @@ import {
   RecordPaymentInput,
   ReturnChecklistItem,
   TypeOfWork,
+  UpdateDispatchInput,
   ValidationError,
 } from '../types.js';
 import { findAvailableItems, isReservedDuring, toEntryDTO } from './inventoryService.js';
@@ -40,6 +43,22 @@ function addDaysToIso(isoDate: string, days: number): string {
   const tm = String(target.getUTCMonth() + 1).padStart(2, '0');
   const td = String(target.getUTCDate()).padStart(2, '0');
   return `${ty}-${tm}-${td}`;
+}
+
+function resolveDispatch(po: PurchaseOrder): DispatchDetails {
+  if (po.dispatch) {
+    return { ...po.dispatch };
+  }
+  const status =
+    po.status === POStatus.CLOSED
+      ? DispatchStatus.RETURNED
+      : po.status === POStatus.OPEN
+        ? DispatchStatus.ON_SITE
+        : DispatchStatus.SCHEDULED;
+  return {
+    status,
+    updatedAt: `${po.returnedAt ?? po.issueData}T08:00:00.000Z`,
+  };
 }
 
 export function validateBusinessPeriod(period?: Partial<BusinessPeriod>): BusinessPeriod {
@@ -150,6 +169,7 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
   const dueDate = po.dueDate && isValidIsoDate(po.dueDate) ? po.dueDate : defaultDueDate;
   const isOverdue =
     po.status !== POStatus.REJECTED && balanceDue > 0 && dueDate < todayIso();
+  const dispatch = resolveDispatch(po);
 
   return {
     _id: po.id,
@@ -172,6 +192,7 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     paymentStatus,
     isOverdue,
     payments,
+    dispatch,
     status: po.status,
     total,
     _links: links,
@@ -534,6 +555,11 @@ export function closePurchaseOrder(
     notes: inspectionNotes,
     createdMaintenanceTaskId,
   };
+  po.dispatch = {
+    ...resolveDispatch(po),
+    status: DispatchStatus.RETURNED,
+    updatedAt: new Date().toISOString(),
+  };
   store.purchaseOrders.set(po.id, po);
   emitOrderStatusNotification(po, 'CLOSED');
 
@@ -604,6 +630,44 @@ export function updateOrderDueDate(
     throw new ValidationError('Valid YYYY-MM-DD due date is required', 400);
   }
   po.dueDate = dueDate;
+  store.purchaseOrders.set(po.id, po);
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function updateOrderDispatch(
+  poId: number,
+  input: UpdateDispatchInput,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(poId, null, 'Invalid purchase order');
+  if (po.status === POStatus.REJECTED) {
+    throw new ValidationError('Cannot update dispatch on a rejected purchase order', 400);
+  }
+
+  const current = resolveDispatch(po);
+  const nextStatus =
+    input.status !== undefined ? input.status : current.status;
+
+  if (!Object.values(DispatchStatus).includes(nextStatus)) {
+    throw new ValidationError('Invalid dispatch status', 400);
+  }
+
+  po.dispatch = {
+    status: nextStatus,
+    driverName:
+      input.driverName !== undefined ? input.driverName.trim() || undefined : current.driverName,
+    vehiclePlate:
+      input.vehiclePlate !== undefined
+        ? input.vehiclePlate.trim() || undefined
+        : current.vehiclePlate,
+    deliveryWindow:
+      input.deliveryWindow !== undefined
+        ? input.deliveryWindow.trim() || undefined
+        : current.deliveryWindow,
+    notes: input.notes !== undefined ? input.notes.trim() || undefined : current.notes,
+    updatedAt: new Date().toISOString(),
+  };
+
   store.purchaseOrders.set(po.id, po);
   return toPurchaseOrderDTO(po, baseUrl);
 }

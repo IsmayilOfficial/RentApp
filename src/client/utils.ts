@@ -2,7 +2,14 @@ import excavatorImg from '../assets/images/plant_excavator_1798442045361.jpg';
 import dumperImg from '../assets/images/plant_dumper_1798442045873.jpg';
 import loaderImg from '../assets/images/plant_loader_1798442047914.jpg';
 import dumptruckImg from '../assets/images/plant_dumptruck_1798442045694.jpg';
-import { EquipmentCondition, POStatus, PaymentMethod, PaymentStatus, TypeOfWork } from '../types';
+import {
+  DispatchStatus,
+  EquipmentCondition,
+  POStatus,
+  PaymentMethod,
+  PaymentStatus,
+  TypeOfWork,
+} from '../types';
 
 export function getPlantImage(name: string): string {
   const lower = name.toLowerCase();
@@ -164,6 +171,36 @@ export function formatPaymentMethodLabel(method: PaymentMethod): string {
       return 'Cash';
     case PaymentMethod.CHECK:
       return 'Check';
+  }
+}
+
+export function formatDispatchStatusLabel(status: DispatchStatus): string {
+  switch (status) {
+    case DispatchStatus.SCHEDULED:
+      return 'Scheduled';
+    case DispatchStatus.EN_ROUTE:
+      return 'En route';
+    case DispatchStatus.ON_SITE:
+      return 'On site';
+    case DispatchStatus.PICKUP_SCHEDULED:
+      return 'Pickup scheduled';
+    case DispatchStatus.RETURNED:
+      return 'Returned';
+  }
+}
+
+export function getDispatchStatusTextClass(status: DispatchStatus): string {
+  switch (status) {
+    case DispatchStatus.SCHEDULED:
+      return 'text-slate-700';
+    case DispatchStatus.EN_ROUTE:
+      return 'text-amber-700';
+    case DispatchStatus.ON_SITE:
+      return 'text-emerald-700';
+    case DispatchStatus.PICKUP_SCHEDULED:
+      return 'text-amber-800';
+    case DispatchStatus.RETURNED:
+      return 'text-slate-500';
   }
 }
 

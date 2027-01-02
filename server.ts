@@ -29,6 +29,7 @@ import {
   recordOrderPayment,
   rejectPendingPO,
   rejectPreAllocation,
+  updateOrderDispatch,
   updateOrderDueDate,
 } from './src/services/salesService.js';
 import {
@@ -55,6 +56,7 @@ import {
   RecordPaymentInput,
   StoreSnapshot,
   TypeOfWork,
+  UpdateDispatchInput,
   ValidationError,
 } from './src/types.js';
 
@@ -400,6 +402,19 @@ app.patch('/api/po/order/:id/due-date', (req: Request, res: Response, next: Next
   try {
     const dueDate = typeof req.body?.dueDate === 'string' ? req.body.dueDate : '';
     const updatedPO = updateOrderDueDate(Number(req.params.id), dueDate, getBaseUrl(req));
+    res.json(updatedPO);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/po/order/:id/dispatch', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updatedPO = updateOrderDispatch(
+      Number(req.params.id),
+      (req.body ?? {}) as UpdateDispatchInput,
+      getBaseUrl(req)
+    );
     res.json(updatedPO);
   } catch (err) {
     next(err);

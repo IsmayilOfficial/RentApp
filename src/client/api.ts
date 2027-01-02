@@ -14,6 +14,7 @@ import type {
   ScheduleUnitRowDTO,
   StoreSnapshot,
   TypeOfWork,
+  UpdateDispatchInput,
   YearlyMaintenanceCostDTO,
 } from '../types';
 
@@ -120,6 +121,12 @@ export const api = {
     requestJson<PurchaseOrderDTO>(`/api/po/order/${poId}/due-date`, {
       method: 'PATCH',
       body: JSON.stringify({ dueDate }),
+    }),
+
+  updateDispatch: (poId: number, payload: UpdateDispatchInput) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${poId}/dispatch`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
 
   listCatalogEntries: () => requestJson<PlantInventoryEntryDTO[]>('/api/catalog/entries'),

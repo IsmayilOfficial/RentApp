@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Search,
   ShoppingBag,
+  Truck,
   Users,
   Wrench,
   X,
@@ -34,6 +35,7 @@ import { CustomerOrdersView } from './components/CustomerOrdersView';
 import { CustomerNotificationsView } from './components/CustomerNotificationsView';
 import { StaffOverviewView } from './components/StaffOverviewView';
 import { StaffOrdersView } from './components/StaffOrdersView';
+import { StaffDispatchView } from './components/StaffDispatchView';
 import { StaffBillingView } from './components/StaffBillingView';
 import { StaffCustomersView } from './components/StaffCustomersView';
 import { StaffAnalyticsView } from './components/StaffAnalyticsView';
@@ -46,6 +48,7 @@ type CustomerTab = 'rent' | 'my-orders' | 'alerts';
 type StaffTab =
   | 'overview'
   | 'orders'
+  | 'dispatch'
   | 'billing'
   | 'customers'
   | 'analytics'
@@ -208,6 +211,9 @@ export default function App() {
   const openInvoiceCount = orders.filter(
     (po) => po.status !== 'REJECTED' && po.balanceDue > 0
   ).length;
+  const activeDispatchCount = orders.filter(
+    (po) => po.status !== 'REJECTED' && po.dispatch.status !== 'RETURNED'
+  ).length;
 
   const breadcrumbLabel =
     role === 'customer'
@@ -220,17 +226,19 @@ export default function App() {
         ? 'Staff / Overview'
         : staffTab === 'orders'
           ? 'Staff / Purchase orders'
-          : staffTab === 'billing'
-            ? 'Staff / Billing & invoices'
-            : staffTab === 'customers'
-              ? 'Staff / Customers'
-              : staffTab === 'analytics'
-                ? 'Staff / Fleet analytics'
-                : staffTab === 'schedule'
-                  ? 'Staff / Fleet schedule'
-                  : staffTab === 'catalog'
-                    ? 'Staff / Catalog & fleet'
-                    : 'Staff / Maintenance';
+          : staffTab === 'dispatch'
+            ? 'Staff / Delivery dispatch'
+            : staffTab === 'billing'
+              ? 'Staff / Billing & invoices'
+              : staffTab === 'customers'
+                ? 'Staff / Customers'
+                : staffTab === 'analytics'
+                  ? 'Staff / Fleet analytics'
+                  : staffTab === 'schedule'
+                    ? 'Staff / Fleet schedule'
+                    : staffTab === 'catalog'
+                      ? 'Staff / Catalog & fleet'
+                      : 'Staff / Maintenance';
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -372,6 +380,28 @@ export default function App() {
               {pendingBadgeCount > 0 && (
                 <span className="font-mono text-xs tabular-nums opacity-80">
                   {pendingBadgeCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStaffTab('dispatch');
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                staffTab === 'dispatch'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Truck className="h-4 w-4 shrink-0" />
+                <span>Dispatch</span>
+              </span>
+              {activeDispatchCount > 0 && (
+                <span className="font-mono text-xs tabular-nums opacity-80">
+                  {activeDispatchCount}
                 </span>
               )}
             </button>
@@ -662,6 +692,10 @@ export default function App() {
 
           {role === 'staff' && staffTab === 'orders' && (
             <StaffOrdersView orders={orders} loading={loading} onRefresh={refreshAll} />
+          )}
+
+          {role === 'staff' && staffTab === 'dispatch' && (
+            <StaffDispatchView orders={orders} loading={loading} onRefresh={refreshAll} />
           )}
 
           {role === 'staff' && staffTab === 'billing' && (

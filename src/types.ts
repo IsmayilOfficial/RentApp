@@ -32,6 +32,31 @@ export enum PaymentMethod {
   CHECK = 'CHECK',
 }
 
+export enum DispatchStatus {
+  SCHEDULED = 'SCHEDULED',
+  EN_ROUTE = 'EN_ROUTE',
+  ON_SITE = 'ON_SITE',
+  PICKUP_SCHEDULED = 'PICKUP_SCHEDULED',
+  RETURNED = 'RETURNED',
+}
+
+export interface DispatchDetails {
+  status: DispatchStatus;
+  driverName?: string;
+  vehiclePlate?: string;
+  deliveryWindow?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface UpdateDispatchInput {
+  status?: DispatchStatus;
+  driverName?: string;
+  vehiclePlate?: string;
+  deliveryWindow?: string;
+  notes?: string;
+}
+
 export interface PaymentRecord {
   id: number;
   amount: number;
@@ -127,6 +152,7 @@ export interface PurchaseOrder {
   customer: CustomerDetails;
   dueDate?: string;
   payments?: PaymentRecord[];
+  dispatch?: DispatchDetails;
   returnedAt?: string;
   returnCondition?: EquipmentCondition;
   inspectionNotes?: string;
@@ -190,6 +216,7 @@ export interface PurchaseOrderDTO {
   paymentStatus: PaymentStatus;
   isOverdue: boolean;
   payments: PaymentRecord[];
+  dispatch: DispatchDetails;
   status: POStatus;
   total: number;
   _links: Record<string, HateoasLink>;
