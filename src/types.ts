@@ -19,6 +19,28 @@ export enum TypeOfWork {
   OPERATIVE = 'OPERATIVE',
 }
 
+export enum PaymentStatus {
+  UNPAID = 'UNPAID',
+  PARTIAL = 'PARTIAL',
+  PAID = 'PAID',
+}
+
+export enum PaymentMethod {
+  BANK_TRANSFER = 'BANK_TRANSFER',
+  CARD = 'CARD',
+  CASH = 'CASH',
+  CHECK = 'CHECK',
+}
+
+export interface PaymentRecord {
+  id: number;
+  amount: number;
+  paidAt: string; // YYYY-MM-DD
+  method: PaymentMethod;
+  reference?: string;
+  note?: string;
+}
+
 export interface BusinessPeriod {
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
@@ -103,6 +125,8 @@ export interface PurchaseOrder {
   status: POStatus;
   period: BusinessPeriod;
   customer: CustomerDetails;
+  dueDate?: string;
+  payments?: PaymentRecord[];
   returnedAt?: string;
   returnCondition?: EquipmentCondition;
   inspectionNotes?: string;
@@ -160,6 +184,12 @@ export interface PurchaseOrderDTO {
   returnInspection?: ReturnInspectionRecord;
   baseRentalTotal: number;
   damageFeeTotal: number;
+  dueDate: string;
+  amountPaid: number;
+  balanceDue: number;
+  paymentStatus: PaymentStatus;
+  isOverdue: boolean;
+  payments: PaymentRecord[];
   status: POStatus;
   total: number;
   _links: Record<string, HateoasLink>;
@@ -284,6 +314,14 @@ export interface ClosePurchaseOrderInput {
   maintenanceCost?: number;
 }
 
+export interface RecordPaymentInput {
+  amount: number;
+  paidAt?: string;
+  method?: PaymentMethod;
+  reference?: string;
+  note?: string;
+}
+
 export interface StoreSnapshot {
   version: number;
   savedAt: string;
@@ -302,6 +340,7 @@ export interface StoreSnapshot {
     nextTaskId: number;
     nextPurchaseOrderId: number;
     nextNotificationId: number;
+    nextPaymentId?: number;
   };
 }
 

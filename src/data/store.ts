@@ -4,6 +4,8 @@ import {
   MaintenancePlan,
   MaintenanceTask,
   POStatus,
+  PaymentMethod,
+  PaymentRecord,
   PlantInventoryEntry,
   PlantInventoryItem,
   PlantReservation,
@@ -49,6 +51,7 @@ class InMemoryStore {
   private nextTaskId = 8;
   private nextPurchaseOrderId = 14;
   private nextNotificationId = 4;
+  private nextPaymentId = 10;
 
   constructor() {
     this.seed();
@@ -220,16 +223,32 @@ class InMemoryStore {
       endOffset: number,
       companyName: string,
       contactName: string,
-      siteAddress: string
+      siteAddress: string,
+      extra?: { dueDateOffset?: number; payments?: PaymentRecord[] }
     ): PurchaseOrder => {
       const startDate = dateOffsetIso(startOffset);
       const endDate = dateOffsetIso(endOffset);
+      const total = calculateRentalDays(startDate, endDate) * dailyRate;
+      const dueDate = dateOffsetIso(extra?.dueDateOffset ?? endOffset + 14);
+      const payments: PaymentRecord[] = extra?.payments ?? [
+        {
+          id: id - 5,
+          amount: total,
+          paidAt: dateOffsetIso(endOffset + 5),
+          method: PaymentMethod.BANK_TRANSFER,
+          reference: `SEPA-${id}041`,
+        },
+      ];
       return {
         id,
         reservationIds: [resId],
         plantId,
         issueData: dateOffsetIso(startOffset - 2),
-        total: calculateRentalDays(startDate, endDate) * dailyRate,
+        baseRentalTotal: total,
+        damageFeeTotal: 0,
+        total,
+        dueDate,
+        payments,
         status: POStatus.CLOSED,
         period: { startDate, endDate },
         returnedAt: endDate,
@@ -243,12 +262,17 @@ class InMemoryStore {
       };
     };
 
+    const po3TotalSeed = calculateRentalDays(po3Start, po3End) * 200;
+    const po5TotalSeed = calculateRentalDays(po5Start, po5End) * 150;
+
     const purchaseOrders: PurchaseOrder[] = [
       {
         id: 1,
         reservationIds: [1],
         plantId: 1,
         issueData: dateOffsetIso(-1),
+        dueDate: dateOffsetIso(13),
+        payments: [],
         total: calculateRentalDays(po1Start, po1End) * 150,
         status: POStatus.PENDING,
         period: { startDate: po1Start, endDate: po1End },
@@ -266,6 +290,8 @@ class InMemoryStore {
         reservationIds: [2],
         plantId: 5,
         issueData: dateOffsetIso(-2),
+        dueDate: dateOffsetIso(12),
+        payments: [],
         total: calculateRentalDays(po2Start, po2End) * 400,
         status: POStatus.PREALLOCATED,
         period: { startDate: po2Start, endDate: po2End },
@@ -283,7 +309,18 @@ class InMemoryStore {
         reservationIds: [3],
         plantId: 12,
         issueData: dateOffsetIso(-4),
-        total: calculateRentalDays(po3Start, po3End) * 200,
+        dueDate: dateOffsetIso(10),
+        payments: [
+          {
+            id: 9,
+            amount: Math.round(po3TotalSeed / 2),
+            paidAt: dateOffsetIso(-2),
+            method: PaymentMethod.BANK_TRANSFER,
+            reference: 'BRG-DEP-441',
+            note: '50% dispatch deposit',
+          },
+        ],
+        total: po3TotalSeed,
         status: POStatus.OPEN,
         period: { startDate: po3Start, endDate: po3End },
         customer: {
@@ -300,6 +337,8 @@ class InMemoryStore {
         reservationIds: [],
         plantId: 13,
         issueData: dateOffsetIso(-6),
+        dueDate: dateOffsetIso(8),
+        payments: [],
         total: calculateRentalDays(po4Start, po4End) * 250,
         status: POStatus.REJECTED,
         period: { startDate: po4Start, endDate: po4End },
@@ -315,9 +354,20 @@ class InMemoryStore {
         reservationIds: [5],
         plantId: 7,
         issueData: dateOffsetIso(-7),
-        baseRentalTotal: calculateRentalDays(po5Start, po5End) * 150,
+        dueDate: dateOffsetIso(7),
+        payments: [
+          {
+            id: 7,
+            amount: po5TotalSeed,
+            paidAt: dateOffsetIso(-1),
+            method: PaymentMethod.CARD,
+            reference: 'POS-9914',
+            note: 'Paid on equipment return',
+          },
+        ],
+        baseRentalTotal: po5TotalSeed,
         damageFeeTotal: 0,
-        total: calculateRentalDays(po5Start, po5End) * 150,
+        total: po5TotalSeed,
         status: POStatus.CLOSED,
         period: { startDate: po5Start, endDate: po5End },
         returnedAt: dateOffsetIso(-2),
@@ -356,8 +406,23 @@ class InMemoryStore {
       makeClosedOrder(9, 9, 14, 300, -96, -88, 'Harju Earthworks AS', 'Marten Kask', 'Paldiski mnt 112, Tallinn'),
       makeClosedOrder(10, 10, 4, 300, -68, -60, 'Tartu Infra Partners', 'Laura Mägi', 'Riia 82, Tartu'),
       makeClosedOrder(11, 11, 6, 450, -56, -50, 'Pärnu Civil Contractors', 'Rasmus Sepp', 'Tallinna mnt 71, Pärnu'),
-      makeClosedOrder(12, 12, 10, 300, -38, -31, 'NordBuild OÜ', 'Kalle Tamm', 'Narva mnt 44, Tartu'),
-      makeClosedOrder(13, 13, 12, 200, -27, -21, 'Viru Excavation OÜ', 'Andres Kukk', 'Rakvere tee 12, Rakvere'),
+      makeClosedOrder(12, 12, 10, 300, -38, -31, 'NordBuild OÜ', 'Kalle Tamm', 'Narva mnt 44, Tartu', {
+        dueDateOffset: -14,
+        payments: [],
+      }),
+      makeClosedOrder(13, 13, 12, 200, -27, -21, 'Viru Excavation OÜ', 'Andres Kukk', 'Rakvere tee 12, Rakvere', {
+        dueDateOffset: -7,
+        payments: [
+          {
+            id: 8,
+            amount: 600,
+            paidAt: dateOffsetIso(-18),
+            method: PaymentMethod.BANK_TRANSFER,
+            reference: 'VE-PART-13',
+            note: 'Initial installment',
+          },
+        ],
+      }),
     ];
     for (const po of purchaseOrders) {
       this.purchaseOrders.set(po.id, po);
@@ -494,6 +559,10 @@ class InMemoryStore {
     return this.nextNotificationId++;
   }
 
+  allocatePaymentId(): number {
+    return this.nextPaymentId++;
+  }
+
   exportSnapshot(): StoreSnapshot {
     return {
       version: 1,
@@ -513,6 +582,7 @@ class InMemoryStore {
         nextTaskId: this.nextTaskId,
         nextPurchaseOrderId: this.nextPurchaseOrderId,
         nextNotificationId: this.nextNotificationId,
+        nextPaymentId: this.nextPaymentId,
       },
     };
   }
@@ -534,6 +604,13 @@ class InMemoryStore {
       return max + 1;
     };
 
+    const paymentIds: number[] = [];
+    for (const po of this.purchaseOrders.values()) {
+      for (const payment of po.payments ?? []) {
+        paymentIds.push(payment.id);
+      }
+    }
+
     const c = snapshot.counters;
     this.nextEntryId = Math.max(c?.nextEntryId ?? 1, maxId(this.entries.keys(), 1));
     this.nextItemId = Math.max(c?.nextItemId ?? 1, maxId(this.items.keys(), 1));
@@ -548,6 +625,7 @@ class InMemoryStore {
       c?.nextNotificationId ?? 1,
       maxId(this.notifications.keys(), 1)
     );
+    this.nextPaymentId = Math.max(c?.nextPaymentId ?? 1, maxId(paymentIds, 1));
   }
 
   resetToSeed(): StoreSnapshot {
@@ -566,6 +644,7 @@ class InMemoryStore {
     this.nextTaskId = 8;
     this.nextPurchaseOrderId = 14;
     this.nextNotificationId = 4;
+    this.nextPaymentId = 10;
 
     this.seed();
     return this.exportSnapshot();

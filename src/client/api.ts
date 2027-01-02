@@ -9,6 +9,7 @@ import type {
   PlantInventoryEntryDTO,
   PlantInventoryItemDTO,
   PurchaseOrderDTO,
+  RecordPaymentInput,
   ScheduleUnitRowDTO,
   StoreSnapshot,
   TypeOfWork,
@@ -99,6 +100,23 @@ export const api = {
     requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/close`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  recordPayment: (id: number, payload: RecordPaymentInput) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePayment: (poId: number, paymentId: number) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${poId}/payments/${paymentId}`, {
+      method: 'DELETE',
+    }),
+
+  updateDueDate: (poId: number, dueDate: string) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${poId}/due-date`, {
+      method: 'PATCH',
+      body: JSON.stringify({ dueDate }),
     }),
 
   listCatalogEntries: () => requestJson<PlantInventoryEntryDTO[]>('/api/catalog/entries'),

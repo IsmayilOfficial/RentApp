@@ -6,9 +6,13 @@ import {
   CustomerDetails,
   EquipmentCondition,
   POStatus,
+  PaymentMethod,
+  PaymentRecord,
+  PaymentStatus,
   PlantReservation,
   PurchaseOrder,
   PurchaseOrderDTO,
+  RecordPaymentInput,
   ReturnChecklistItem,
   TypeOfWork,
   ValidationError,
@@ -27,6 +31,15 @@ function todayIso(): string {
 
 function isValidIsoDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function addDaysToIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const target = new Date(Date.UTC(y || 2027, (m || 1) - 1, (d || 1) + days));
+  const ty = target.getUTCFullYear();
+  const tm = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const td = String(target.getUTCDate()).padStart(2, '0');
+  return `${ty}-${tm}-${td}`;
 }
 
 export function validateBusinessPeriod(period?: Partial<BusinessPeriod>): BusinessPeriod {
@@ -121,6 +134,22 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
 
   const baseRentalTotal = po.baseRentalTotal ?? computePOPrice(po);
   const damageFeeTotal = po.returnInspection?.damageFeeTotal ?? po.damageFeeTotal ?? 0;
+  const total = po.total || baseRentalTotal + damageFeeTotal;
+  const payments = (po.payments ?? [])
+    .slice()
+    .sort((a, b) => b.paidAt.localeCompare(a.paidAt) || b.id - a.id);
+  const amountPaid = Math.round(payments.reduce((sum, p) => sum + Math.max(0, p.amount), 0));
+  const balanceDue = Math.max(0, total - amountPaid);
+  const paymentStatus: PaymentStatus =
+    total > 0 && amountPaid >= total
+      ? PaymentStatus.PAID
+      : amountPaid > 0
+        ? PaymentStatus.PARTIAL
+        : PaymentStatus.UNPAID;
+  const defaultDueDate = addDaysToIso(po.returnedAt ?? po.period.endDate, 14);
+  const dueDate = po.dueDate && isValidIsoDate(po.dueDate) ? po.dueDate : defaultDueDate;
+  const isOverdue =
+    po.status !== POStatus.REJECTED && balanceDue > 0 && dueDate < todayIso();
 
   return {
     _id: po.id,
@@ -137,8 +166,14 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     returnInspection: po.returnInspection,
     baseRentalTotal,
     damageFeeTotal,
+    dueDate,
+    amountPaid,
+    balanceDue,
+    paymentStatus,
+    isOverdue,
+    payments,
     status: po.status,
-    total: po.total || baseRentalTotal + damageFeeTotal,
+    total,
     _links: links,
   };
 }
@@ -502,5 +537,73 @@ export function closePurchaseOrder(
   store.purchaseOrders.set(po.id, po);
   emitOrderStatusNotification(po, 'CLOSED');
 
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function recordOrderPayment(
+  poId: number,
+  input: RecordPaymentInput,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(poId, null, 'Invalid purchase order');
+  if (po.status === POStatus.REJECTED) {
+    throw new ValidationError('Cannot record a payment on a rejected purchase order', 400);
+  }
+
+  const amount = Math.round(Number(input.amount));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new ValidationError('Payment amount must be greater than zero', 400);
+  }
+
+  const paidAt =
+    input.paidAt && isValidIsoDate(input.paidAt) ? input.paidAt : todayIso();
+  const method =
+    input.method && Object.values(PaymentMethod).includes(input.method)
+      ? input.method
+      : PaymentMethod.BANK_TRANSFER;
+  const reference = input.reference?.trim() || undefined;
+  const note = input.note?.trim() || undefined;
+
+  const payment: PaymentRecord = {
+    id: store.allocatePaymentId(),
+    amount,
+    paidAt,
+    method,
+    reference,
+    note,
+  };
+
+  po.payments = [...(po.payments ?? []), payment];
+  store.purchaseOrders.set(po.id, po);
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function deleteOrderPayment(
+  poId: number,
+  paymentId: number,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(poId, null, 'Invalid purchase order');
+  const existing = po.payments ?? [];
+  const next = existing.filter((p) => p.id !== paymentId);
+  if (next.length === existing.length) {
+    throw new ValidationError('Payment record not found', 404);
+  }
+  po.payments = next;
+  store.purchaseOrders.set(po.id, po);
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function updateOrderDueDate(
+  poId: number,
+  dueDate: string,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(poId, null, 'Invalid purchase order');
+  if (!isValidIsoDate(dueDate)) {
+    throw new ValidationError('Valid YYYY-MM-DD due date is required', 400);
+  }
+  po.dueDate = dueDate;
+  store.purchaseOrders.set(po.id, po);
   return toPurchaseOrderDTO(po, baseUrl);
 }

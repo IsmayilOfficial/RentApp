@@ -1,7 +1,14 @@
 import React from 'react';
 import { Printer, X } from 'lucide-react';
 import type { PurchaseOrderDTO } from '../../types';
-import { formatConditionLabel, formatCurrency, formatStatusLabel } from '../utils';
+import {
+  formatConditionLabel,
+  formatCurrency,
+  formatPaymentMethodLabel,
+  formatPaymentStatusLabel,
+  formatStatusLabel,
+  getPaymentStatusTextClass,
+} from '../utils';
 
 interface InvoiceModalProps {
   order: PurchaseOrderDTO;
@@ -59,7 +66,20 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
               <div className="mt-1 font-mono text-xs text-slate-500">
                 Order: {poNumber} · Status: {formatStatusLabel(order.status)}
               </div>
-              <div className="font-mono text-xs text-slate-500">Issued: {order.issueData}</div>
+              <div className="font-mono text-xs text-slate-500">
+                Issued: {order.issueData} · Due:{' '}
+                <span className={order.isOverdue ? 'font-semibold text-red-700' : ''}>
+                  {order.dueDate}
+                </span>
+              </div>
+              <div
+                className={`mt-0.5 text-xs font-semibold ${getPaymentStatusTextClass(
+                  order.paymentStatus,
+                  order.isOverdue
+                )}`}
+              >
+                Payment: {formatPaymentStatusLabel(order.paymentStatus, order.isOverdue)}
+              </div>
             </div>
           </div>
 
@@ -162,10 +182,42 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
               </div>
             )}
             <div className="flex w-64 justify-between border-t border-slate-100 pt-1 text-base font-semibold text-slate-900">
-              <span>Total due</span>
+              <span>Total billed</span>
               <span className="font-mono tabular-nums">{formatCurrency(order.total)}</span>
             </div>
+            <div className="flex w-64 justify-between text-emerald-700">
+              <span>Amount paid</span>
+              <span className="font-mono tabular-nums">{formatCurrency(order.amountPaid)}</span>
+            </div>
+            <div
+              className={`flex w-64 justify-between font-semibold ${
+                order.balanceDue > 0 ? (order.isOverdue ? 'text-red-700' : 'text-slate-900') : 'text-emerald-700'
+              }`}
+            >
+              <span>Balance due</span>
+              <span className="font-mono tabular-nums">{formatCurrency(order.balanceDue)}</span>
+            </div>
           </div>
+
+          {order.payments.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 text-xs">
+              <div className="font-semibold text-slate-900">Recorded payments</div>
+              <div className="mt-2 divide-y divide-slate-100">
+                {order.payments.map((payment) => (
+                  <div key={payment.id} className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="text-slate-600">
+                      <span className="font-mono text-slate-800">{payment.paidAt}</span> ·{' '}
+                      {formatPaymentMethodLabel(payment.method)}
+                      {payment.reference ? ` · ${payment.reference}` : ''}
+                    </div>
+                    <span className="font-mono font-medium tabular-nums text-emerald-700">
+                      {formatCurrency(payment.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {order.returnedAt && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">

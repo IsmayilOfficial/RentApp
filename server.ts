@@ -18,6 +18,7 @@ import {
   closePurchaseOrder,
   confirmPreAllocation,
   createPO,
+  deleteOrderPayment,
   directPlantAllocation,
   extendPurchaseOrder,
   fetchPurchaseOrder,
@@ -25,8 +26,10 @@ import {
   findPreallocatedPOs,
   listAllPurchaseOrders,
   preallocatePlantPO,
+  recordOrderPayment,
   rejectPendingPO,
   rejectPreAllocation,
+  updateOrderDueDate,
 } from './src/services/salesService.js';
 import {
   createMaintenancePlan,
@@ -48,6 +51,7 @@ import {
   CreatePurchaseOrderInput,
   EquipmentCondition,
   PlantNotFoundException,
+  RecordPaymentInput,
   StoreSnapshot,
   TypeOfWork,
   ValidationError,
@@ -351,6 +355,46 @@ app.post('/api/po/order/:id/close', (req: Request, res: Response, next: NextFunc
       getBaseUrl(req)
     );
     res.json(closedPO);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Billing & Payments (/api/po/order/:id/payments & /due-date)
+app.post('/api/po/order/:id/payments', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updatedPO = recordOrderPayment(
+      Number(req.params.id),
+      (req.body ?? {}) as RecordPaymentInput,
+      getBaseUrl(req)
+    );
+    res.status(201).json(updatedPO);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete(
+  '/api/po/order/:id/payments/:paymentId',
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const updatedPO = deleteOrderPayment(
+        Number(req.params.id),
+        Number(req.params.paymentId),
+        getBaseUrl(req)
+      );
+      res.json(updatedPO);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.patch('/api/po/order/:id/due-date', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const dueDate = typeof req.body?.dueDate === 'string' ? req.body.dueDate : '';
+    const updatedPO = updateOrderDueDate(Number(req.params.id), dueDate, getBaseUrl(req));
+    res.json(updatedPO);
   } catch (err) {
     next(err);
   }

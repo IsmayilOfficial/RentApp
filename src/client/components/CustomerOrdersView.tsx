@@ -5,7 +5,9 @@ import { POStatus, type PurchaseOrderDTO } from '../../types';
 import {
   downloadCsv,
   formatCurrency,
+  formatPaymentStatusLabel,
   formatStatusLabel,
+  getPaymentStatusTextClass,
   getStatusTextClass,
 } from '../utils';
 import { InvoiceModal } from './InvoiceModal';
@@ -215,6 +217,16 @@ export function CustomerOrdersView({
                       {po.damageFeeTotal > 0 && (
                         <div className="text-[11px] font-normal text-amber-700">
                           incl. {formatCurrency(po.damageFeeTotal)} fees
+                        </div>
+                      )}
+                      {po.status !== POStatus.REJECTED && (
+                        <div
+                          className={`font-sans text-[11px] font-medium ${getPaymentStatusTextClass(
+                            po.paymentStatus,
+                            po.isOverdue
+                          )}`}
+                        >
+                          {formatPaymentStatusLabel(po.paymentStatus, po.isOverdue)}
                         </div>
                       )}
                     </td>

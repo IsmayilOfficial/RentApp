@@ -2,7 +2,7 @@ import excavatorImg from '../assets/images/plant_excavator_1798442045361.jpg';
 import dumperImg from '../assets/images/plant_dumper_1798442045873.jpg';
 import loaderImg from '../assets/images/plant_loader_1798442047914.jpg';
 import dumptruckImg from '../assets/images/plant_dumptruck_1798442045694.jpg';
-import { EquipmentCondition, POStatus, TypeOfWork } from '../types';
+import { EquipmentCondition, POStatus, PaymentMethod, PaymentStatus, TypeOfWork } from '../types';
 
 export function getPlantImage(name: string): string {
   const lower = name.toLowerCase();
@@ -127,6 +127,43 @@ export function formatWorkType(type: TypeOfWork): string {
       return 'Corrective';
     case TypeOfWork.OPERATIVE:
       return 'Operative';
+  }
+}
+
+export function formatPaymentStatusLabel(status: PaymentStatus, isOverdue = false): string {
+  if (isOverdue) return 'Overdue';
+  switch (status) {
+    case PaymentStatus.PAID:
+      return 'Paid';
+    case PaymentStatus.PARTIAL:
+      return 'Partial';
+    case PaymentStatus.UNPAID:
+      return 'Unpaid';
+  }
+}
+
+export function getPaymentStatusTextClass(status: PaymentStatus, isOverdue = false): string {
+  if (isOverdue) return 'text-red-700';
+  switch (status) {
+    case PaymentStatus.PAID:
+      return 'text-emerald-700';
+    case PaymentStatus.PARTIAL:
+      return 'text-amber-700';
+    case PaymentStatus.UNPAID:
+      return 'text-slate-600';
+  }
+}
+
+export function formatPaymentMethodLabel(method: PaymentMethod): string {
+  switch (method) {
+    case PaymentMethod.BANK_TRANSFER:
+      return 'Bank transfer';
+    case PaymentMethod.CARD:
+      return 'Card';
+    case PaymentMethod.CASH:
+      return 'Cash';
+    case PaymentMethod.CHECK:
+      return 'Check';
   }
 }
 
