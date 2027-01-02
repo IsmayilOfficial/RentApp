@@ -11,6 +11,8 @@ import type {
   PlantInventoryItemDTO,
   PurchaseOrderDTO,
   RecordPaymentInput,
+  RequestExtensionInput,
+  ReviewExtensionInput,
   ScheduleUnitRowDTO,
   StoreSnapshot,
   TypeOfWork,
@@ -97,6 +99,29 @@ export const api = {
   extendOrder: (id: number, payload: { startDate?: string; endDate: string }) =>
     requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/extend`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  requestExtension: (id: number, payload: RequestExtensionInput) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/extension-request`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cancelExtensionRequest: (id: number) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/extension-request`, {
+      method: 'DELETE',
+    }),
+
+  approveExtensionRequest: (id: number, payload: ReviewExtensionInput = {}) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/extension-request/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rejectExtensionRequest: (id: number, payload: ReviewExtensionInput = {}) =>
+    requestJson<PurchaseOrderDTO>(`/api/po/order/${id}/extension-request/reject`, {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 

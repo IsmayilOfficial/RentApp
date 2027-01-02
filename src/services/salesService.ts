@@ -15,7 +15,9 @@ import {
   PurchaseOrder,
   PurchaseOrderDTO,
   RecordPaymentInput,
+  RequestExtensionInput,
   ReturnChecklistItem,
+  ReviewExtensionInput,
   TypeOfWork,
   UpdateDispatchInput,
   ValidationError,
@@ -193,6 +195,7 @@ function toPurchaseOrderDTO(po: PurchaseOrder, baseUrl = ''): PurchaseOrderDTO {
     isOverdue,
     payments,
     dispatch,
+    extensionRequest: po.extensionRequest ? { ...po.extensionRequest } : undefined,
     status: po.status,
     total,
     _links: links,
@@ -426,9 +429,165 @@ export function extendPurchaseOrder(
       store.reservations.set(res.id, res);
     }
   }
-  po.total = computePOPrice(po);
+  const recalculatedBase = computePOPrice(po);
+  po.baseRentalTotal = recalculatedBase;
+  po.total = recalculatedBase + (po.damageFeeTotal ?? 0);
+  if (po.extensionRequest?.status === 'PENDING') {
+    po.extensionRequest = undefined;
+  }
   store.purchaseOrders.set(po.id, po);
 
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+function assertModifiableOrderPeriod(
+  po: PurchaseOrder,
+  startDateInput?: string,
+  endDateInput?: string
+): BusinessPeriod {
+  if (
+    po.status !== POStatus.OPEN &&
+    po.status !== POStatus.PENDING &&
+    po.status !== POStatus.PREALLOCATED
+  ) {
+    throw new ValidationError(
+      'Only pending, preallocated, or open orders can request date changes',
+      400
+    );
+  }
+
+  const nextStart = startDateInput?.trim() || po.period.startDate;
+  const nextEnd = endDateInput?.trim() || po.period.endDate;
+
+  if (!isValidIsoDate(nextStart) || !isValidIsoDate(nextEnd)) {
+    throw new ValidationError('Valid YYYY-MM-DD start and end dates are required');
+  }
+  if (nextStart > nextEnd) {
+    throw new ValidationError('Start date cannot be after end date');
+  }
+  const today = todayIso();
+  if (nextEnd < today) {
+    throw new ValidationError('End date cannot be in the past');
+  }
+  if (po.status !== POStatus.OPEN && nextStart < today) {
+    throw new ValidationError('Start date cannot be in the past for unconfirmed orders');
+  }
+
+  return { startDate: nextStart, endDate: nextEnd };
+}
+
+function assertNoReservationConflicts(po: PurchaseOrder, nextPeriod: BusinessPeriod): void {
+  const excludeIds = new Set(po.reservationIds);
+  for (const resId of po.reservationIds) {
+    const res = store.reservations.get(resId);
+    if (!res) continue;
+    if (isReservedDuring(res.plantId, nextPeriod, excludeIds)) {
+      const item = store.items.get(res.plantId);
+      throw new ValidationError(
+        `Unit ${item?.serialNumber ?? res.plantId} is already reserved during ${nextPeriod.startDate} to ${nextPeriod.endDate}`,
+        409
+      );
+    }
+  }
+}
+
+export function requestOrderExtension(
+  id: number,
+  input: RequestExtensionInput,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(id, null, 'Invalid purchase order');
+  const nextPeriod = assertModifiableOrderPeriod(po, input.startDate, input.endDate);
+
+  if (
+    nextPeriod.startDate === po.period.startDate &&
+    nextPeriod.endDate === po.period.endDate
+  ) {
+    throw new ValidationError('Requested dates must differ from the current rental period', 400);
+  }
+
+  assertNoReservationConflicts(po, nextPeriod);
+
+  po.extensionRequest = {
+    requestedStartDate: nextPeriod.startDate,
+    requestedEndDate: nextPeriod.endDate,
+    reason: input.reason?.trim() || undefined,
+    requestedAt: todayIso(),
+    status: 'PENDING',
+  };
+  store.purchaseOrders.set(po.id, po);
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function cancelOrderExtensionRequest(
+  id: number,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(id, null, 'Invalid purchase order');
+  if (!po.extensionRequest || po.extensionRequest.status !== 'PENDING') {
+    throw new ValidationError('No pending extension request to cancel', 400);
+  }
+  po.extensionRequest = undefined;
+  store.purchaseOrders.set(po.id, po);
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function approveOrderExtension(
+  id: number,
+  input: ReviewExtensionInput,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(id, null, 'Invalid purchase order');
+  const ext = po.extensionRequest;
+  if (!ext || ext.status !== 'PENDING') {
+    throw new ValidationError('No pending extension request to approve', 400);
+  }
+
+  const nextPeriod = assertModifiableOrderPeriod(po, ext.requestedStartDate, ext.requestedEndDate);
+  assertNoReservationConflicts(po, nextPeriod);
+
+  po.period = nextPeriod;
+  for (const resId of po.reservationIds) {
+    const res = store.reservations.get(resId);
+    if (res) {
+      res.schedule = { ...nextPeriod };
+      store.reservations.set(res.id, res);
+    }
+  }
+
+  const recalculatedBase = computePOPrice(po);
+  po.baseRentalTotal = recalculatedBase;
+  po.total = recalculatedBase + (po.damageFeeTotal ?? 0);
+  po.extensionRequest = {
+    ...ext,
+    status: 'APPROVED',
+    reviewedAt: todayIso(),
+    reviewNote: input.note?.trim() || undefined,
+  };
+
+  store.purchaseOrders.set(po.id, po);
+  return toPurchaseOrderDTO(po, baseUrl);
+}
+
+export function rejectOrderExtension(
+  id: number,
+  input: ReviewExtensionInput,
+  baseUrl = ''
+): PurchaseOrderDTO {
+  const po = checkPO(id, null, 'Invalid purchase order');
+  const ext = po.extensionRequest;
+  if (!ext || ext.status !== 'PENDING') {
+    throw new ValidationError('No pending extension request to decline', 400);
+  }
+
+  po.extensionRequest = {
+    ...ext,
+    status: 'REJECTED',
+    reviewedAt: todayIso(),
+    reviewNote: input.note?.trim() || undefined,
+  };
+
+  store.purchaseOrders.set(po.id, po);
   return toPurchaseOrderDTO(po, baseUrl);
 }
 

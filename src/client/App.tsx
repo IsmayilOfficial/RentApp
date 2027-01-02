@@ -206,7 +206,10 @@ export default function App() {
   const unreadNotifications = notifications.filter((item) => !item.read);
   const latestUnreadAlert = unreadNotifications[0] ?? null;
   const pendingBadgeCount = orders.filter(
-    (po) => po.status === 'PENDING' || po.status === 'PREALLOCATED'
+    (po) =>
+      po.status === 'PENDING' ||
+      po.status === 'PREALLOCATED' ||
+      po.extensionRequest?.status === 'PENDING'
   ).length;
   const openInvoiceCount = orders.filter(
     (po) => po.status !== 'REJECTED' && po.balanceDue > 0

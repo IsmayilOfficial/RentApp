@@ -343,6 +343,13 @@ class InMemoryStore {
           notes: 'Delivered to east laydown yard; signed by Liisa Saar.',
           updatedAt: `${dateOffsetIso(0)}T08:30:00.000Z`,
         },
+        extensionRequest: {
+          requestedStartDate: po3Start,
+          requestedEndDate: dateOffsetIso(8),
+          reason: 'Additional trench backfilling and compaction scheduled on east yard.',
+          requestedAt: dateOffsetIso(0),
+          status: 'PENDING',
+        },
         total: po3TotalSeed,
         status: POStatus.OPEN,
         period: { startDate: po3Start, endDate: po3End },

@@ -15,6 +15,8 @@ import {
 } from './src/services/inventoryService.js';
 import {
   acceptPO,
+  approveOrderExtension,
+  cancelOrderExtensionRequest,
   closePurchaseOrder,
   confirmPreAllocation,
   createPO,
@@ -27,8 +29,10 @@ import {
   listAllPurchaseOrders,
   preallocatePlantPO,
   recordOrderPayment,
+  rejectOrderExtension,
   rejectPendingPO,
   rejectPreAllocation,
+  requestOrderExtension,
   updateOrderDispatch,
   updateOrderDueDate,
 } from './src/services/salesService.js';
@@ -54,6 +58,8 @@ import {
   EquipmentCondition,
   PlantNotFoundException,
   RecordPaymentInput,
+  RequestExtensionInput,
+  ReviewExtensionInput,
   StoreSnapshot,
   TypeOfWork,
   UpdateDispatchInput,
@@ -354,6 +360,70 @@ app.patch('/api/po/order/:id/extend', (req: Request, res: Response, next: NextFu
     next(err);
   }
 });
+
+// Rental extension request & staff review workflow
+app.post(
+  '/api/po/order/:id/extension-request',
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const updatedPO = requestOrderExtension(
+        Number(req.params.id),
+        (req.body ?? {}) as RequestExtensionInput,
+        getBaseUrl(req)
+      );
+      res.status(201).json(updatedPO);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.delete(
+  '/api/po/order/:id/extension-request',
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const updatedPO = cancelOrderExtensionRequest(
+        Number(req.params.id),
+        getBaseUrl(req)
+      );
+      res.json(updatedPO);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/po/order/:id/extension-request/approve',
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const updatedPO = approveOrderExtension(
+        Number(req.params.id),
+        (req.body ?? {}) as ReviewExtensionInput,
+        getBaseUrl(req)
+      );
+      res.json(updatedPO);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/po/order/:id/extension-request/reject',
+  (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const updatedPO = rejectOrderExtension(
+        Number(req.params.id),
+        (req.body ?? {}) as ReviewExtensionInput,
+        getBaseUrl(req)
+      );
+      res.json(updatedPO);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 app.post('/api/po/order/:id/close', (req: Request, res: Response, next: NextFunction) => {
   try {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, CheckCircle2, Download, FileText, Search } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Download, FileText, Search, X } from 'lucide-react';
 import { api } from '../api';
 import {
   POStatus,
@@ -8,6 +8,7 @@ import {
   type PurchaseOrderDTO,
 } from '../../types';
 import {
+  calculateRentalDays,
   downloadCsv,
   formatConditionLabel,
   formatCurrency,
@@ -43,9 +44,20 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
   const [closingOrder, setClosingOrder] = useState<PurchaseOrderDTO | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<PurchaseOrderDTO | null>(null);
 
+  const [onlyPendingExtensions, setOnlyPendingExtensions] = useState(false);
+  const [reviewingOrder, setReviewingOrder] = useState<PurchaseOrderDTO | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const pendingExtensionCount = useMemo(
+    () => orders.filter((po) => po.extensionRequest?.status === 'PENDING').length,
+    [orders]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((po) => {
+      if (onlyPendingExtensions && po.extensionRequest?.status !== 'PENDING') return false;
       if (filter !== 'ALL' && po.status !== filter) return false;
       if (!q) return true;
       const poCode = `po-${String(po._id).padStart(4, '0')}`;
@@ -58,7 +70,7 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
         po.allocatedItems.some((i) => i.serialNumber.toLowerCase().includes(q))
       );
     });
-  }, [orders, filter, search]);
+  }, [orders, filter, search, onlyPendingExtensions]);
 
   async function runAction(id: number, action: () => Promise<PurchaseOrderDTO>, successMsg: string) {
     setBusyId(id);
@@ -147,6 +159,46 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
         type: 'error',
         text: err instanceof Error ? err.message : 'Unable to extend rental dates.',
       });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openReviewModal(po: PurchaseOrderDTO) {
+    setReviewingOrder(po);
+    setReviewNote('');
+    setReviewError(null);
+    setFeedback(null);
+  }
+
+  async function handleReviewDecision(decision: 'APPROVE' | 'REJECT') {
+    if (!reviewingOrder) return;
+    const poId = reviewingOrder._id;
+    const code = `PO-${String(poId).padStart(4, '0')}`;
+    setBusyId(poId);
+    setReviewError(null);
+    try {
+      const updated =
+        decision === 'APPROVE'
+          ? await api.approveExtensionRequest(poId, { note: reviewNote.trim() || undefined })
+          : await api.rejectExtensionRequest(poId, { note: reviewNote.trim() || undefined });
+      setReviewingOrder(null);
+      await onRefresh();
+      if (decision === 'APPROVE') {
+        setFeedback({
+          type: 'success',
+          text: `Approved extension for ${code} (${updated.rentalPeriod.startDate} to ${updated.rentalPeriod.endDate}). Total updated to ${formatCurrency(updated.total)}.`,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: `Declined extension request for ${code}. Original rental dates retained.`,
+        });
+      }
+    } catch (err) {
+      setReviewError(
+        err instanceof Error ? err.message : 'Unable to process extension request.'
+      );
     } finally {
       setBusyId(null);
     }
@@ -300,6 +352,28 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
         </div>
       </div>
 
+      {pendingExtensionCount > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2 text-amber-900">
+            <CalendarClock className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              <span className="font-mono font-semibold tabular-nums">{pendingExtensionCount}</span>{' '}
+              pending rental extension {pendingExtensionCount === 1 ? 'request' : 'requests'} awaiting review.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setFilter('ALL');
+              setOnlyPendingExtensions((prev) => !prev);
+            }}
+            className="whitespace-nowrap shrink-0 self-start rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50 sm:self-center"
+          >
+            {onlyPendingExtensions ? 'Show all orders' : 'Show pending extensions'}
+          </button>
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`rounded-lg border px-4 py-3 text-sm ${
@@ -366,6 +440,24 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
                         <div className="text-[11px] text-slate-500">
                           {po.rentalDays}d × {formatCurrency(po.dailyRate)}
                         </div>
+                        {po.extensionRequest?.status === 'PENDING' && (
+                          <div className="mt-0.5 font-sans text-[11px] font-medium text-amber-700">
+                            Requested: to {po.extensionRequest.requestedEndDate}
+                          </div>
+                        )}
+                        {po.extensionRequest?.status === 'APPROVED' && (
+                          <div className="mt-0.5 font-sans text-[11px] font-medium text-emerald-700">
+                            Extension approved
+                          </div>
+                        )}
+                        {po.extensionRequest?.status === 'REJECTED' && (
+                          <div
+                            className="mt-0.5 font-sans text-[11px] font-medium text-red-700"
+                            title={po.extensionRequest.reviewNote}
+                          >
+                            Extension declined
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
                         {po.allocatedItems.length > 0
@@ -402,6 +494,17 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          {po.extensionRequest?.status === 'PENDING' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => openReviewModal(po)}
+                              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-md bg-amber-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              <CalendarClock className="h-3 w-3" />
+                              Review extension
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setInvoiceOrder(po)}
@@ -681,6 +784,130 @@ export function StaffOrdersView({ orders, loading, onRefresh }: StaffOrdersViewP
           onSubmit={handleCloseSubmit}
         />
       )}
+
+      {/* Staff Extension Request Review Modal */}
+      {reviewingOrder && reviewingOrder.extensionRequest && (() => {
+        const ext = reviewingOrder.extensionRequest;
+        const nextDays = calculateRentalDays(ext.requestedStartDate, ext.requestedEndDate);
+        const dayDelta = nextDays - reviewingOrder.rentalDays;
+        const unitCount = Math.max(1, reviewingOrder.allocatedItems.length);
+        const nextBaseTotal = nextDays * reviewingOrder.dailyRate * unitCount;
+        const nextTotal = nextBaseTotal + reviewingOrder.damageFeeTotal;
+        const priceDelta = nextTotal - reviewingOrder.total;
+        const isBusy = busyId === reviewingOrder._id;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-ext-title"
+          >
+            <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+                <div>
+                  <h3 id="review-ext-title" className="text-base font-semibold text-slate-900">
+                    Review extension · PO-{String(reviewingOrder._id).padStart(4, '0')}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {reviewingOrder.customer.companyName} · {reviewingOrder.plant.name}
+                    {reviewingOrder.allocatedItems.length > 0
+                      ? ` (${reviewingOrder.allocatedItems.map((i) => i.serialNumber).join(', ')})`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close modal"
+                  onClick={() => setReviewingOrder(null)}
+                  className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-4 px-5 py-4">
+                {reviewError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {reviewError}
+                  </div>
+                )}
+
+                <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Current period</span>
+                    <span className="font-mono tabular-nums text-slate-700">
+                      {reviewingOrder.rentalPeriod.startDate} to {reviewingOrder.rentalPeriod.endDate} ({reviewingOrder.rentalDays}d)
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Requested period</span>
+                    <span className="font-mono font-medium tabular-nums text-slate-900">
+                      {ext.requestedStartDate} to {ext.requestedEndDate} ({nextDays}d)
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-slate-200 pt-2">
+                    <span className="text-slate-500">Price impact</span>
+                    <span className="font-mono font-medium tabular-nums text-slate-900">
+                      {formatCurrency(reviewingOrder.total)} → {formatCurrency(nextTotal)}{' '}
+                      <span className={priceDelta >= 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                        ({dayDelta >= 0 ? '+' : ''}
+                        {dayDelta}d, {priceDelta >= 0 ? '+' : ''}
+                        {formatCurrency(priceDelta)})
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                {ext.reason && (
+                  <div>
+                    <div className="text-xs font-medium text-slate-700">Customer reason</div>
+                    <p className="mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+                      {ext.reason}
+                    </p>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="staff-review-note"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Staff note <span className="font-normal text-slate-400">(optional)</span>
+                  </label>
+                  <textarea
+                    id="staff-review-note"
+                    rows={2}
+                    value={reviewNote}
+                    onChange={(e) => setReviewNote(e.target.value)}
+                    placeholder="Add a note for the customer or scheduling record..."
+                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-amber-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleReviewDecision('REJECT')}
+                    className="whitespace-nowrap shrink-0 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleReviewDecision('APPROVE')}
+                    className="whitespace-nowrap shrink-0 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {isBusy ? 'Saving...' : 'Approve extension'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {invoiceOrder && <InvoiceModal order={invoiceOrder} onClose={() => setInvoiceOrder(null)} />}
     </div>

@@ -57,6 +57,28 @@ export interface UpdateDispatchInput {
   notes?: string;
 }
 
+export type ExtensionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface ExtensionRequest {
+  requestedStartDate: string; // YYYY-MM-DD
+  requestedEndDate: string; // YYYY-MM-DD
+  reason?: string;
+  requestedAt: string; // YYYY-MM-DD
+  status: ExtensionRequestStatus;
+  reviewedAt?: string; // YYYY-MM-DD
+  reviewNote?: string;
+}
+
+export interface RequestExtensionInput {
+  startDate?: string;
+  endDate: string;
+  reason?: string;
+}
+
+export interface ReviewExtensionInput {
+  note?: string;
+}
+
 export interface PaymentRecord {
   id: number;
   amount: number;
@@ -153,6 +175,7 @@ export interface PurchaseOrder {
   dueDate?: string;
   payments?: PaymentRecord[];
   dispatch?: DispatchDetails;
+  extensionRequest?: ExtensionRequest;
   returnedAt?: string;
   returnCondition?: EquipmentCondition;
   inspectionNotes?: string;
@@ -217,6 +240,7 @@ export interface PurchaseOrderDTO {
   isOverdue: boolean;
   payments: PaymentRecord[];
   dispatch: DispatchDetails;
+  extensionRequest?: ExtensionRequest;
   status: POStatus;
   total: number;
   _links: Record<string, HateoasLink>;
